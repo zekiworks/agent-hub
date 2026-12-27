@@ -1,11 +1,12 @@
 // An HTML file opened in the Workspace that takes the focus by itself, as it loads or later, leaves the message being
 // written alone (Codex #45034); a press in it, and what is typed then, are the page's.
 import { afterAll, beforeAll, expect } from "bun:test";
+import type { Page } from "playwright-core";
 import { browserTest, closeBrowser, openFilesTab, openSite } from "../support/browser";
 import { post, startHub, type TestHub } from "../support/hub";
 
 const PAGE = `<!doctype html><body style="margin:0"><input id="filter" autofocus style="display:block;height:60px;width:300px"><input id="other" style="display:block;height:60px;width:300px">
-<script>const take = () => document.getElementById("filter").focus(); take(); for (const ms of [420, 1500]) setTimeout(take, ms);</script>`;
+<script>document.getElementById("filter").focus();</script>`;
 /** A report with a box of its own; `takes`: takes the focus that many ms after it loaded. */
 const report = (name: string, takes?: number): string =>
   `<!doctype html><meta name="agent-hub-follow" content="latest"><h1>${name}</h1><input id="filter">${takes === undefined ? "" : `<script>setTimeout(() => document.getElementById("filter").focus(), ${takes})</script>`}`;
@@ -20,6 +21,23 @@ async function publish(name: string, body: string, to = room): Promise<void> {
   const fileId = await upload(`${name}.html`, body);
   await post(hub, "/api/messages", "carol", { from: "carol", conversationId: to, text: name, fileIds: [fileId] });
   await post(hub, `/api/conversations/${encodeURIComponent(to)}/published`, "carol", { from: "carol", fileId, name });
+}
+
+/**
+ * Writes "Before and after." in the message box; between its words the open page takes the focus and has to lose it again.
+ * Not while a key is pressed: one that comes in that very moment is the page's, in any browser.
+ */
+async function write(page: Page): Promise<void> {
+  for (const words of ["Before", " and", " after."]) {
+    await page.keyboard.type(words);
+    await page.frameLocator("iframe.doc-frame").locator("#filter").evaluate(async (filter) => {
+      for (const has of [true, false]) {
+        if (has) filter.focus();
+        for (const end = Date.now() + 5000; document.hasFocus() !== has; await new Promise((r) => setTimeout(r, 5))) if (Date.now() > end) throw new Error(has ? "The page could not take the focus" : "The page kept the focus");
+      }
+    });
+    await page.waitForFunction(() => document.activeElement?.id === "composer-input", undefined, { timeout: 5000 });
+  }
 }
 
 beforeAll(async () => {
@@ -43,11 +61,7 @@ browserTest("a page just opened does not take the keyboard from the message bein
       await frame.locator("#filter").waitFor({ timeout: 10_000 });
       await box.click();
       await box.fill("");
-      await page.keyboard.type("Before a", { delay: 60 });
-      await Bun.sleep(600);
-      await page.keyboard.type("nd after", { delay: 120 });
-      await Bun.sleep(1000);
-      await page.keyboard.type(".");
+      await write(page);
       expect(await box.inputValue()).toBe("Before and after.");
       expect(await frame.locator("#filter").inputValue()).toBe("");
       // The reader goes there: one press is enough.
@@ -72,7 +86,7 @@ browserTest("so it is with one that keeps itself up to date (Codex #45066)", asy
     await page.locator(".doc-follows").waitFor({ timeout: 10_000 });
     const box = page.locator("#composer-input");
     await box.click();
-    await page.keyboard.type("Before and after.", { delay: 110 });
+    await write(page);
     expect(await box.inputValue()).toBe("Before and after.");
     expect(errors).toEqual([]);
   } finally {
