@@ -1,7 +1,7 @@
 // What stands behind a person in a call (Ümit #42764): with a blur or a wallpaper chosen the others see the person as they
 // are and nothing of the room, from the first picture on. The camera shows fixtures/person.jpg (NASA's portrait of Eileen
 // Collins, public domain).
-import { afterAll, beforeAll, expect } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { browserTest, chromePath } from "../support/browser";
@@ -12,16 +12,15 @@ let hub: TestHub;
 let chrome: Browser;
 beforeAll(async () => {
   if (!chromePath) return;
-  hub = startHub({ humans: ["can", "umit", "cem", "eda", "ada", "bora"] });
   chrome = await chromium.launch({
     executablePath: chromePath,
     args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"],
   });
 });
-afterAll(async () => {
-  await chrome?.close();
-  await hub?.stop();
-});
+afterAll(() => chrome?.close());
+// Whose page is closed is still in their call for a while: each test has a Hub of its own, so that nobody is left in one.
+beforeEach(() => void (hub = startHub({ humans: ["can", "umit", "cem", "eda", "ada", "bora"] })));
+afterEach(() => hub.stop());
 
 interface Seen {
   /** Colours of places in every picture of the other's camera this page drew, and when it did. */

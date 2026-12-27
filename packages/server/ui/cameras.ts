@@ -16,7 +16,7 @@
 // who need different ones. For that the page says how large it draws each of the others' ("wants"), how large it can make
 // its own ("gives"), and when pictures were sent and came, by which the Hub sees what the line carries.
 import type { CallVideoClientFrame, CallVideoServerFrame, MyCall, PictureSource } from "@agent-bus/protocol";
-import { LEAST_QUALITY, PICTURES, STEPS, PIECE_BIT, PIECE_BYTES, PIECES_AHEAD, SCREEN_MS, SCREEN_PIECE, pictureHeader, stepOf } from "../src/call-video";
+import { PICTURES, STEPS, PIECE_BIT, PIECE_BYTES, PIECES_AHEAD, SCREEN_MS, SCREEN_PIECE, pictureHeader, stepOf } from "../src/call-video";
 import { SESSION_KEY } from "./api";
 import { backdrop, closeMenu, dress, dressedView, nobodyNote, whenBackdropChanges, type Dressing } from "./backdrop";
 import { draw, showNotice, type Sound } from "./calls";
@@ -25,6 +25,7 @@ import { HANDHELD } from "./dom";
 import { h } from "./html";
 import { icon, setIcon } from "./icons";
 import { Pace } from "./pace";
+import { PictureSize } from "./picture-size";
 import { arrange } from "./picturegrid";
 import type { ScreenView } from "./screen-worker";
 import { participantDisplayName, state as page } from "./state";
@@ -53,8 +54,7 @@ interface Source {
   pace: Pace;
 }
 interface Step extends Source {
-  /** Of its JPEGs, as large as leaves them within STEPS' `aim`. */
-  quality: number;
+  size: PictureSize;
   /** One is being made. */
   busy: boolean;
   /** Where my camera was at the last picture, or which one with a backdrop it was: the same again is an old picture (a phone holds its camera back at times). */
@@ -207,7 +207,7 @@ async function openCamera(facing: Facing): Promise<void> {
   paused = undefined;
   const steps = STEPS.map((_, k): Step => {
     const { asked = 0, onItsWay = 0 } = before?.steps[k] ?? {};
-    return { asked, onItsWay, quality: STEPS[k]!.quality, busy: false, takenAt: 0, takenOf: -1, pace: new Pace(() => takeCamera(mine, k)) };
+    return { asked, onItsWay, size: new PictureSize(STEPS[k]!), busy: false, takenAt: 0, takenOf: -1, pace: new Pace(() => takeCamera(mine, k)) };
   });
   const mine: Camera = { facing, steps };
   camera = mine;
@@ -537,35 +537,39 @@ function takeCamera(mine: Camera, k: number): void {
   if (!dressing && !mine.bare) return;
   const now = dressing ? dressing.count : view.currentTime;
   const nothingNew = (dressing ? now === 0 : view.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) || now === step.takenOf || mine.stream.getVideoTracks()[0]!.muted;
-  const { side, ms, quality, aim: aims, kind } = STEPS[k]!;
+  const { ms, kind } = STEPS[k]!;
   if (nothingNew || (here.socket?.bufferedAmount ?? 0) > SOUND_WAITS_BYTES) return step.pace.in(ms / 4);
   step.takenAt = performance.now();
   step.takenOf = now;
   step.busy = true;
   const look = looks;
   const shown = dressing?.shown ?? shownPeople();
-  const [from, wide, high] = dressing ? [dressing.others, dressing.others.width, dressing.others.height] : [view, view.videoWidth, view.videoHeight];
-  const scale = Math.min(1, side / Math.max(wide, high));
-  if (!dressing || scale < 1) {
-    canvas.width = Math.round(wide * scale);
-    canvas.height = Math.round(high * scale);
-    canvas.getContext("2d")!.drawImage(from, 0, 0, canvas.width, canvas.height);
-  }
-  // In a hidden page Chrome takes a second for it: that many pictures come from there.
-  (dressing && scale === 1 ? dressing.others : canvas).toBlob(
-    (jpeg) => {
-      step.busy = false;
-      // Off, or the other camera, since it was taken; or another backdrop.
-      if (camera !== mine || !step.asked) return;
-      if (jpeg && jpeg.size > aims) step.quality = Math.max(LEAST_QUALITY, step.quality * 0.93);
-      else if (jpeg && jpeg.size < aims * 0.9) step.quality = Math.min(quality, step.quality * 1.02);
-      if (!jpeg || look !== looks || channel !== socket) return step.pace.in(0);
-      step.ready = new Blob([Uint8Array.of(kind), pictureHeader(shown), jpeg]);
-      sendOut();
-    },
-    "image/jpeg",
-    step.quality
-  );
+  const write = (): void => {
+    const { side, quality } = step.size.next();
+    const [from, wide, high] = dressing ? [dressing.others, dressing.others.width, dressing.others.height] : [view, view.videoWidth, view.videoHeight];
+    const scale = Math.min(1, side / Math.max(wide, high));
+    if (!dressing || scale < 1) {
+      canvas.width = Math.round(wide * scale);
+      canvas.height = Math.round(high * scale);
+      canvas.getContext("2d")!.drawImage(from, 0, 0, canvas.width, canvas.height);
+    }
+    // In a hidden page Chrome takes a second for it: that many pictures come from there.
+    (dressing && scale === 1 ? dressing.others : canvas).toBlob(
+      (jpeg) => {
+        // Too large, it is taken again at once, smaller.
+        if (jpeg && camera === mine && look === looks && !step.size.fits(jpeg.size)) return write();
+        step.busy = false;
+        // Off, or the other camera, since it was taken; or another backdrop.
+        if (camera !== mine || !step.asked) return;
+        if (!jpeg || look !== looks || channel !== socket) return step.pace.in(0);
+        step.ready = new Blob([Uint8Array.of(kind), pictureHeader(shown), jpeg]);
+        sendOut();
+      },
+      "image/jpeg",
+      quality
+    );
+  };
+  write();
 }
 
 const shownPeople = (): number[] => people.filter((p) => here!.shown.has(p.entry)).map((p) => p.entry);
@@ -666,7 +670,7 @@ function show(socket: WebSocket, id: number, jpeg: Uint8Array<ArrayBuffer>[], go
 
 /** Of a camera that is off meanwhile there is no tile. */
 function drawPicture(socket: WebSocket, id: number, picture: ImageBitmap | undefined, got: Got): void {
-  if (channel !== socket) return;
+  if (channel !== socket) return picture?.close();
   const tile = tiles.get(id);
   if (picture && tile?.canvas) {
     const another = tile.canvas.width !== picture.width || tile.canvas.height !== picture.height || tile.element.classList.contains("blank");

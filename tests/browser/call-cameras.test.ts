@@ -45,6 +45,8 @@ interface Watched {
   ahead: { pieces: number; camera: number; most: number };
   /** People the page has said it has shown. */
   shown: number[];
+  /** Pictures of the others' cameras that came: how wide, how many bytes, and when. */
+  came: { side: number; bytes: number; at: number }[];
 }
 interface Someone {
   person: string;
@@ -71,7 +73,7 @@ async function open(person: string, { phone = 0, refused = "" } = {}): Promise<S
       localStorage.setItem("agent-bus.session", session!);
       localStorage.setItem("agent-bus.profile", me!);
       let answer = (): void => {};
-      const w: Watched = { cameras: [], hold: false, answer: () => answer(), hidden: false, screens: [], screenSays: "Report", refuseScreen: false, breakOff: false, slowly: 0, dead: false, sent: [], pieces: 0, ahead: { pieces: 0, camera: 0, most: 0 }, shown: [] };
+      const w: Watched = { cameras: [], hold: false, answer: () => answer(), hidden: false, screens: [], screenSays: "Report", refuseScreen: false, breakOff: false, slowly: 0, dead: false, sent: [], pieces: 0, ahead: { pieces: 0, camera: 0, most: 0 }, shown: [], came: [] };
       Object.assign(window, { watched: w });
       Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (w.hidden ? "hidden" : "visible") });
       const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
@@ -123,6 +125,12 @@ async function open(person: string, { phone = 0, refused = "" } = {}): Promise<S
           Object.assign(w.ahead, { pieces: 0, camera: 0 });
           // Before the page's own listener, which sends the next at once.
           this.addEventListener("message", ({ data }) => {
+            if (data instanceof ArrayBuffer && new DataView(data).getUint32(0, true) < 0x80000000) {
+              const jpeg = new DataView(data, 4);
+              let at = 2;
+              while (jpeg.getUint16(at) !== 0xffc0 && jpeg.getUint16(at) !== 0xffc2) at += 2 + jpeg.getUint16(at + 2);
+              w.came.push({ side: jpeg.getUint16(at + 7), bytes: data.byteLength, at: performance.now() });
+            }
             const frame = typeof data === "string" ? JSON.parse(data) : {};
             if (frame.type === "more") w.ahead.pieces--;
             if (frame.type !== "next") return;
@@ -805,3 +813,54 @@ cameraTest("the feed goes on the full screen and back, by its button and Esc, an
   await button(can!, "Hang up").click();
   await can!.page.locator("#call-feed").waitFor({ state: "hidden", timeout: 5000 });
 });
+
+for (const [scene, columns] of [["a bookshelf behind them", 200], ["a picture that is all detail", 640]] as const) {
+  cameraTest(`${scene}: the larger pictures stay within what may be on its way at once, go on without a gap, and do not change size again and again (review of #115)`, [["can"], ["umit"]], async (can, umit) => {
+    await call(can!, umit!);
+    await can!.page.evaluate((columns) => {
+      const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = async (c) => {
+        if (!c?.video) return ask(c);
+        const video = Object.assign(document.createElement("video"), { muted: true, srcObject: await ask(c) });
+        await video.play();
+        const canvas = Object.assign(document.createElement("canvas"), { width: 640, height: 480 });
+        const pen = canvas.getContext("2d")!;
+        const grain = pen.createImageData(640, 480);
+        let seed = 3521;
+        for (let i = 0; i < grain.data.length; i += 4) {
+          seed = (1664525 * seed + 1013904223) >>> 0;
+          grain.data.fill(seed >>> 24, i, i + 3);
+          grain.data[i + 3] = 255;
+        }
+        setInterval(() => {
+          pen.drawImage(video, 0, 0, 640, 480);
+          if ((window as { detailed?: boolean }).detailed) pen.putImageData(grain, 0, 0, 0, 0, columns, 480);
+        }, 33);
+        return canvas.captureStream(30);
+      };
+    }, columns);
+    const detailed = (on: boolean) => can!.page.evaluate((on) => void ((window as { detailed?: boolean }).detailed = on), on);
+    const came = () => watched(umit!, (w) => w.came);
+    await button(can!, "Camera on").click();
+    await picture(umit!, "can").waitFor({ timeout: 5000 });
+    await button(umit!, "Full screen").click();
+    await until(async () => (await came()).some(({ side }) => side === 640), "the large ones", 14_000);
+    await Bun.sleep(500);
+
+    await watched(umit!, (w) => (w.came.length = 0));
+    await detailed(true);
+    await Bun.sleep(15_000);
+    const seen = await came();
+    expect(Math.max(...seen.map(({ bytes }) => bytes))).toBeLessThanOrEqual(36_000);
+    // As often as before, also while it falls back.
+    expect(seen.length).toBeGreaterThan(15 * 8);
+    expect(Math.max(...seen.slice(1).map(({ at }, i) => at - seen[i]!.at))).toBeLessThan(700);
+    const sizes = seen.map(({ side }) => side).filter((side, i, all) => side !== all[i - 1]);
+    expect([sizes.length <= 3, sizes.at(-1)! < 640, sizes.toSorted((a, b) => b - a)]).toEqual([true, true, sizes]);
+    await shot(umit!, `sharpcam-detail-${columns}`);
+
+    // The scene is plain again, and they are large again.
+    await detailed(false);
+    await until(async () => (await came()).at(-1)!.side === 640, "the large ones again", 20_000);
+  });
+}

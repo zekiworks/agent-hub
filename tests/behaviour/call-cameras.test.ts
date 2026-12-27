@@ -1015,17 +1015,22 @@ test("a camera turned off and on again may not send more for it", async () => {
   expect(umit.bytes).toBeLessThan((performance.now() - from + 600) * 1000);
 }, 20_000);
 
-test("pictures far larger than a line may hold do not go to it, though it has their step", async () => {
+test("no larger picture has more than may be on its way at once, whatever its page writes", async () => {
   const [can, umit] = (await filmed(["umit"], (page) => (page.slow = 0.0008))) as [Page, Page];
   await until(() => umit.sides.includes(640), "the large ones", 10_000);
-  // 10 Mbit/s: one of these would hold the sound for 0.12 s, on that and each time.
   can.films = false;
   await Bun.sleep(300);
   umit.bytes = 0;
-  const huge = setInterval(() => can.stepPicture(640, jpeg(1, { width: 640, height: 480, bytes: 150_000 })), 66);
-  await Bun.sleep(1500);
-  clearInterval(huge);
-  expect(umit.bytes).toBeLessThan(60_000);
+  const write = async (bytes: number): Promise<void> => {
+    const huge = setInterval(() => can.stepPicture(640, jpeg(1, { width: 640, height: 480, bytes })), 66);
+    await Bun.sleep(1000);
+    clearInterval(huge);
+  };
+  await write(36_001);
+  await write(150_000);
+  expect(umit.bytes).toBe(0);
+  await write(26_000);
+  expect(umit.bytes).toBeGreaterThan(5 * 26_000);
 }, 30_000);
 
 test("someone who changes all the time how large they see a camera does not have its page asked all the more", async () => {
@@ -1140,3 +1145,43 @@ test("what is on its way to a quick line holds the sound up for 0.3 s at most, s
     await Bun.sleep(300);
   }
 }, 30_000);
+
+test("a picture that comes when the last viewer has just left does not count for a slow line", async () => {
+  const [can, umit] = (await filmed(["umit"])) as [Page, Page];
+  await until(() => umit.sides.includes(640), "the large ones", 10_000);
+  can.films = false;
+  await Bun.sleep(300);
+  umit.video!.close();
+  await Bun.sleep(150);
+  can.stepPicture(640);
+  await Bun.sleep(150);
+  can.films = true;
+  umit.sides = [];
+  await umit.look();
+  umit.wants(640);
+  can.stepPicture(320);
+  // Her new line goes up a step every 2 s; his would be tried again only after 10.
+  await until(() => umit.sides.includes(640), "the large ones again", 8000);
+}, 40_000);
+
+test("a camera that is on and has sent nothing yet does not count for a slow line", async () => {
+  hub = startHub({ humans: PEOPLE });
+  const [can, cem, umit] = (await inCall("can", "cem", "umit")) as [Page, Page, Page];
+  await sharp(can, 320);
+  await umit.look();
+  await until(() => umit.camera("can") !== undefined, "his camera");
+  umit.larger = true;
+  umit.wants(640);
+  await until(() => umit.sides.includes(640), "the large ones", 10_000);
+  can.turn("camera", false);
+  await until(() => umit.camera("can") === undefined, "its end");
+  await cem.film();
+  await until(() => umit.camera("cem") !== undefined, "the other camera");
+  umit.wants(640);
+  await Bun.sleep(100);
+  umit.sides = [];
+  Object.assign(cem, { larger: true, films: true });
+  cem.say({ type: "gives", side: 640 });
+  cem.stepPicture(320);
+  await until(() => umit.sides.includes(640), "the large ones of the other", 8000);
+}, 40_000);

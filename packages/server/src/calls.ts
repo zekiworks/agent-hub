@@ -86,10 +86,6 @@ const CAMERA_BURST_MS = 500;
  * 30): the Hub sends out up to 6 MB a second then.
  */
 const VIEWS = [Infinity, 30, 12] as const;
-/** What a camera's pictures of a step had holds for so long: then it may see something else. */
-const KNOWN_MS = 30_000;
-/** A page needs a few pictures until it has found the quality for their size. */
-const FAR = 1.25;
 /** How often a page is asked for its clock, and how long its answer is waited for. */
 const CLOCK_MS = 1000;
 const CLOCK_WAIT_MS = 3000;
@@ -187,11 +183,10 @@ interface Source {
   left: number;
   /** A screen's newest picture, and for whom: it is sent again only once the screen changes, so who comes later gets it here. */
   last?: { shown: number[]; picture: Uint8Array };
-  /**
-   * By step, a screen having one: how many more pictures its page was asked for, when one that keeps the pace sends the next,
-   * how many `bytes` one has, and when the last came (`at`).
-   */
-  steps: { asked: number; due: number; bytes: number; at: number }[];
+  /** By step, a screen having one: how many more pictures its page was asked for, and when one that keeps the pace sends the next. */
+  steps: { asked: number; due: number }[];
+  /** How many bytes a picture of a camera's first step has. */
+  bytes: number;
 }
 
 interface Call {
@@ -753,10 +748,10 @@ export class Calls {
     const frame = this.parse(raw);
     if (frame?.type === "got") return this.got(call, seat, frame);
     if (frame?.type === "clock" && seat.asking && frame.n === seat.asking.n) {
-      this.tells(seat, frame.at, seat.asking.at);
+      this.tells(call, seat, frame.at, seat.asking.at);
       seat.asking = undefined;
     }
-    if (frame?.type === "sending") seat.sendingAt = this.tells(seat, frame.at) ? frame.at : undefined;
+    if (frame?.type === "sending") seat.sendingAt = this.tells(call, seat, frame.at) ? frame.at : undefined;
     if (frame?.type === "wants" && typeof frame.sides === "object" && frame.sides !== null) {
       seat.wants = new Map(Object.entries(frame.sides).slice(0, MAX_CALL_PEOPLE).map(([id, side]) => [Number(id), stepOf(side)]));
       this.judge(call, seat);
@@ -772,8 +767,8 @@ export class Calls {
     if (frame?.type !== "showing" || (frame.of !== "camera" && frame.of !== "screen")) return;
     if (frame.on !== true) return this.turnOff(call, seat, frame.of);
     if (seat.shows[frame.of]) return;
-    const steps = (frame.of === "camera" ? STEPS : [0]).map(() => ({ asked: 0, due: 0, bytes: 0, at: -Infinity }));
-    seat.shows[frame.of] = { id: ++this.sources, of: frame.of, seat, pieces: [], left: 0, steps };
+    const steps = (frame.of === "camera" ? STEPS : [0]).map(() => ({ asked: 0, due: 0 }));
+    seat.shows[frame.of] = { id: ++this.sources, of: frame.of, seat, pieces: [], left: 0, steps, bytes: 0 };
     // Beside its screen a page answers for the first step alone.
     if (frame.of === "screen") seat.shows.camera?.steps.forEach((step, k) => k > 0 && (step.asked = 0));
     this.tell(this.people(call));
@@ -786,7 +781,7 @@ export class Calls {
     const one = known ?? [...seat.ahead.values()].find(({ drawn }) => !drawn);
     if (!one || one.drawn) return;
     one.drawn = true;
-    if (known && this.tells(seat, at, one.at)) one.came = at;
+    if (known && this.tells(call, seat, at, one.at)) one.came = at;
     // In the order they were sent: what one took counts from the end of the one before it.
     for (const [which, { at: sent, bytes, drawn, came }] of seat.ahead) {
       if (!drawn) break;
@@ -798,9 +793,13 @@ export class Calls {
   }
 
   /** Whether the time `at` that `seat`'s page says now can be (PageClock). With a clock that is lost its lines are new ones too. */
-  private tells(seat: Seat, at: unknown, sent?: number): at is number {
+  private tells(call: Call, seat: Seat, at: unknown, sent?: number): at is number {
     if (seat.clock.tells(at, performance.now(), sent)) return true;
-    if (seat.clock.lost) Object.assign(seat, { clock: new PageClock(), down: new Line(), up: new Line() });
+    if (!seat.clock.lost) return false;
+    Object.assign(seat, { clock: new PageClock(), down: new Line(), up: new Line() });
+    // Times by the old one say nothing by the new.
+    for (const one of seat.ahead.values()) one.came = undefined;
+    this.askAll(call);
     return false;
   }
 
@@ -849,15 +848,15 @@ export class Calls {
   /** The same of what `camera`'s page sends: the steps that someone gets. */
   private judgeUp(call: Call, camera: Source): boolean {
     const viewers = [...call.seats.values()].filter((viewer) => this.maySee(viewer, camera.seat));
+    if (viewers.length === 0) return false;
     const loads = (k: number): Load[] => [...new Set(viewers.map((viewer) => this.step(call, viewer, camera, undefined, k)))].map((step) => this.load(camera, step));
     return camera.seat.up.judge(camera.seat.clock.trip, loads, (k) => this.load(camera, k).bytes, true);
   }
 
-  /** Pictures of `camera` at step `k`: the larger ones as its page is to write them, unless those that came lately are far from it. */
-  private load({ steps }: Source, k: number): Load {
-    const { bytes, at } = steps[k]!;
+  /** Pictures of `camera` at step `k`: the larger ones as its page is to write them. */
+  private load({ bytes }: Source, k: number): Load {
     const { aim, ms } = STEPS[k]!;
-    return { bytes: k === 0 || (bytes > aim * FAR && performance.now() - at < KNOWN_MS) ? bytes : aim, ms };
+    return { bytes: k === 0 ? bytes : aim, ms };
   }
 
   /**
@@ -906,8 +905,7 @@ export class Calls {
       if (screen) source.last = { shown: picture.shown, picture: out };
       else {
         // Larger ones count at once, smaller ones little by little.
-        step.bytes = Math.max(out.byteLength, step.bytes * 0.8 + out.byteLength * 0.2);
-        step.at = now;
+        if (k === 0) source.bytes = Math.max(out.byteLength, source.bytes * 0.8 + out.byteLength * 0.2);
         if (asked && sendingAt !== undefined) sender.up.picture(sender.clock.sent(sendingAt), now, data.byteLength);
         this.judgeUp(call, source);
       }
@@ -956,16 +954,15 @@ export class Calls {
         continue;
       }
       const [source, { picture, step }] = next;
-      const late = source.of === "camera" && step > 0 && (step > this.step(call, viewer, source) || !viewer.down.takes(picture.byteLength));
+      const late = source.of === "camera" && step > this.step(call, viewer, source);
       if (!late && !this.hasRoom(viewer, picture.byteLength)) return;
       viewer.waiting.delete(source);
       if (source.of === "screen") {
         viewer.partial = { source, picture: picture.subarray(4), at: 0, turn: true };
         continue;
       }
-      // Larger than what they get by now, or than those so far let expect.
-      if (late) this.judge(call, viewer);
-      else {
+      // Larger than what they get by now.
+      if (!late) {
         if (partial) partial.turn = true;
         this.send(viewer, picture);
       }
