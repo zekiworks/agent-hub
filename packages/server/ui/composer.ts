@@ -1,7 +1,7 @@
 // The message box: its state, size, reply bar and staged files. Sending is send.ts.
 import { destinationPath, formatBytes, mentionedIds, RETIRED_AFTER_DAYS, type Conversation, type Message, type PathThread } from "@agent-bus/protocol";
 import { besides, leastCall, MESSAGES_PX } from "./callfeed";
-import { dom, headHeight, PHONE, showInView, STACKED } from "./dom";
+import { dom, headHeight, LOW, PHONE, showInView, STACKED } from "./dom";
 import { fileUrl } from "./api";
 import { insertText, pasteFileLink } from "./file-link";
 import { nameList } from "./format";
@@ -166,6 +166,28 @@ localStorage.removeItem("agent-bus.composerHeight"); // Remove the old cross-roo
 let composerHeight: number | undefined;
 
 /**
+ * The box as one thin row, its buttons beside the text (styles.css .box-thin; Ümit #45321: its line, pulled down, did
+ * nothing). Like the small bar it is for all rooms of this browser, and stays; a low window has it anyway.
+ */
+const BOX_KEY = "agent-bus.box";
+/** Pulled this far under its least height it is thin, and as far up from that it is not. */
+const SNAP_PX = 20;
+let thin = localStorage.getItem(BOX_KEY) === "thin";
+const drawThin = (on: boolean): void => void dom.app.classList.toggle("box-thin", on || LOW.matches);
+// Before anything is drawn in it.
+drawThin(thin);
+LOW.addEventListener("change", () => {
+  drawThin(thin);
+  autosize();
+});
+function keepThin(on: boolean): void {
+  thin = on;
+  localStorage.setItem(BOX_KEY, on ? "thin" : "large");
+  drawThin(on);
+  setComposerHeight(undefined);
+}
+
+/**
  * Tallest the text may be dragged: the whole box (its 📎 🎤 row and grip included) at most 70% of the chat, leaving room
  * to see the newest messages. With the keyboard up a tall box shrinks to that (codex-ui #11237: it ran under the keyboard).
  * A call and a few messages keep their place too, and a Workspace under the chat gives way down to its head (Ümit #43760).
@@ -192,7 +214,10 @@ export function autosize(): void {
 function setComposerHeight(height: number | undefined): void {
   composerHeight = height;
   autosize();
-  dom.composerGrip.setAttribute("aria-valuenow", String(dom.input.offsetHeight));
+  const grip = dom.composerGrip;
+  grip.setAttribute("aria-valuenow", String(dom.input.offsetHeight));
+  if (dom.app.classList.contains("box-thin")) grip.setAttribute("aria-valuetext", "One thin row");
+  else grip.removeAttribute("aria-valuetext");
 }
 
 /** Returns the box to the automatic baseline; a draft may then grow it only as its text needs. */
@@ -211,18 +236,29 @@ setIcon(dom.attachBtn, "paperclip");
   dragLine(grip, () => {
     const start = dom.input.offsetHeight;
     const max = composerMax();
-    const at = (by: number): number => Math.round(Math.min(max, Math.max(COMPOSER_MIN, start - by)));
+    const from = thin && !LOW.matches;
+    // No longer thin, its buttons have a row of their own under the text: so much of the way up is theirs.
+    const row = from ? dom.attachBtn.offsetHeight : 0;
+    const at = (by: number): number => Math.round(Math.min(max, Math.max(COMPOSER_MIN, start - by - row)));
+    const isThin = (by: number): boolean => !LOW.matches && (from ? by > -SNAP_PX : start - by <= COMPOSER_MIN - SNAP_PX);
     return {
-      to: (by) => (dom.input.style.height = `${at(by)}px`),
+      to: (by) => {
+        drawThin(isThin(by));
+        dom.input.style.height = `${isThin(by) ? (from ? start : COMPOSER_MIN) : at(by)}px`;
+      },
       end: (by) => {
-        if (at(by) !== start) setComposerHeight(at(by));
+        if (isThin(by) !== from && !LOW.matches) keepThin(isThin(by));
+        if (!isThin(by) && at(by) !== (from ? COMPOSER_MIN : start)) setComposerHeight(at(by));
+        else if (isThin(by)) setComposerHeight(undefined);
       },
     };
   });
-  grip.addEventListener("dblclick", () => setComposerHeight(undefined));
+  grip.addEventListener("dblclick", () => (thin && !LOW.matches ? keepThin(false) : setComposerHeight(undefined)));
   grip.addEventListener("keydown", (event) => {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
     event.preventDefault();
+    if (!LOW.matches && (thin ? event.key === "ArrowUp" : event.key === "ArrowDown" && dom.input.offsetHeight <= COMPOSER_MIN)) return keepThin(!thin);
+    if (thin && !LOW.matches) return;
     const step = event.key === "ArrowUp" ? 24 : -24;
     setComposerHeight(Math.min(composerMax(), Math.max(COMPOSER_MIN, dom.input.offsetHeight + step)));
   });
