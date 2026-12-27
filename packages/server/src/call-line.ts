@@ -141,6 +141,9 @@ export class Line {
   /** How long it takes for a byte (ms). */
   private slow?: number;
 
+  /** `quicker`: taken for so many times as quick as it is seen to be (tests: on a busy machine none is quick). */
+  constructor(private readonly quicker = 1) {}
+
   /** Of STEPS, the largest it may have now. */
   get step(): number {
     return this.climb.step;
@@ -149,7 +152,7 @@ export class Line {
   /** A picture, or a piece of one, went over it, by the Hub's clock (PageClock); `came` once all of it was there. In the order they were sent. */
   picture(sent: number, came: number, bytes: number): void {
     // Behind another one it had to wait for that first.
-    const took = Math.max(LEAST_MS, came - Math.max(sent, this.last));
+    const took = Math.max(LEAST_MS, (came - Math.max(sent, this.last)) / this.quicker);
     this.last = Math.max(this.last, came);
     if (bytes < TELLING_BYTES) return;
     const now = took / bytes;

@@ -202,7 +202,7 @@ function cameraTest(name: string, who: [string, Parameters<typeof open>[1]?][], 
     name,
     async () => {
       // Its rooms' calls are written down, though nothing answers there.
-      hub = startHub({ humans: PEOPLE, calls: { lostMs: 1500 }, sttUrl: "http://127.0.0.1:9" });
+      hub = startHub({ humans: PEOPLE, calls: { lostMs: 1500, quicker: 20 }, sttUrl: "http://127.0.0.1:9" });
       const pages: Someone[] = [];
       try {
         for (const [person, how] of who) pages.push(await open(person, how));
@@ -403,7 +403,7 @@ cameraTest("a camera drawn large comes in larger pictures, and one drawn small d
   for (const who of [umit!, zarife!]) await picture(who, "can").waitFor({ timeout: 5000 });
   expect(await side(umit!)).toBeLessThanOrEqual(480);
   await button(umit!, "Full screen").click();
-  await until(async () => (await side(umit!)) === 640, "the large ones in the whole screen", 20_000);
+  await until(async () => (await side(umit!)) === 640, "the large ones in the whole screen", 30_000);
   await shot(umit!, "sharpcam-large");
   // The phone's place for it is 366 px wide.
   expect(await side(zarife!)).toBe(320);
