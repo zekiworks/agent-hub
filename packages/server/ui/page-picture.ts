@@ -85,12 +85,19 @@ function answerWithPicture(maxPixels: number, maxSide: number): void {
   const names = /^(?!xmlns$)[a-z_][\w.-]*$/i;
   /** The pictures in the page's CSS. */
   const inStyles = new Set<string>();
+  /** What had the focus here last: gone from it when another page took it, and given back when asked (focus-guard.ts). */
+  let focused: EventTarget | null = null;
+  addEventListener("focusin", ({ target }) => (focused = target), true);
   addEventListener(
     "message",
     (event) => {
-      if (event.source !== parent || event.data?.type !== "agent-hub:picture") return;
+      if (event.source !== parent || !/^agent-hub:(picture|focus)$/.test(event.data?.type)) return;
       // Not a message for the page.
       event.stopImmediatePropagation();
+      if (event.data.type === "agent-hub:focus") {
+        if (document.activeElement === document.body && focused instanceof HTMLElement) focused.focus({ preventScroll: true });
+        return;
+      }
       const port = event.ports[0]!;
       draw().then(
         (answer) => port.postMessage(answer, [answer.png]),

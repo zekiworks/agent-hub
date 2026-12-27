@@ -94,6 +94,8 @@ export function guardFocus(frame: HTMLIFrameElement): void {
   // From the first such page on: one look at what has the focus.
   timer ??= setInterval(lookAtFocus, LOOK_MS);
   readerHere();
+  // It may not be on the page yet.
+  letThrough(guard, mayHave(frame));
 }
 
 export function releaseFocus(frame: HTMLIFrameElement): void {
@@ -132,12 +134,15 @@ function readerHere(): void {
 }
 
 function coverPages(): void {
-  // What is written in another frame is not seen here: they may be writing there.
-  const writing = !!held?.matches("input, textarea, [contenteditable], iframe");
   for (const frame of document.querySelectorAll<HTMLIFrameElement>("iframe.doc-frame")) {
     const guard = guarded.get(frame);
-    if (guard) letThrough(guard, frame === held || !writing);
+    if (guard) letThrough(guard, mayHave(frame));
   }
+}
+
+/** The reader is in `frame`, or writes nowhere. What is written in another frame is not seen here: they may be writing there. */
+function mayHave(frame: HTMLIFrameElement): boolean {
+  return frame === held || !held?.matches("input, textarea, [contenteditable], iframe");
 }
 
 function letThrough(guard: Guard, open: boolean): void {
@@ -162,6 +167,10 @@ function giveBack(frame: HTMLIFrameElement, { takes }: Guard): void {
     held.focus({ preventScroll: true });
     // None in a box for a date or a number.
     if (selectionStart !== null) held.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? undefined);
+  } else if (held instanceof HTMLIFrameElement) {
+    held.focus({ preventScroll: true });
+    // The browser forgot which box in it was written in: our script there knows (page-picture.ts; Codex #45067).
+    held.contentWindow?.postMessage({ type: "agent-hub:focus" }, "*");
   } else if (held instanceof HTMLElement && held !== document.body) held.focus({ preventScroll: true });
 }
 

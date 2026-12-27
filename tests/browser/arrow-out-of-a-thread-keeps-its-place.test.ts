@@ -143,7 +143,8 @@ async function phoneAt(hash: string, slow = 0) {
 }
 const leave = async (page: Page) => {
   await page.locator("#back-btn").click();
-  await page.waitForFunction(() => !location.hash.includes("/t/"), undefined, { timeout: 5000 });
+  // The address changes first, the page a moment later.
+  await page.waitForFunction(() => !location.hash.includes("/t/") && document.querySelector<HTMLElement>("#thread-crumb")!.hidden, undefined, { timeout: 5000 });
 };
 /** The numbers of the room's messages from `seq` down, as listed. */
 const listedFrom = (page: Page, seq: number) =>

@@ -513,7 +513,7 @@ export function openFile(file: FileRef, message?: Message, page?: PublishedPage,
 function put(tab: FileTab, opened: Opened): void {
   // In place of the one kept, if that one is still to be asked for again.
   tab.kept = tab.asking = tab.error = undefined;
-  if (tab.opened) forgetSeen(tab.opened.element);
+  if (tab.opened && tab.opened !== opened) forgetSeen(tab.opened.element);
   tab.opened = opened;
   const { file, message, page, seq, element, follows } = opened;
   saveState(keptAs(tab.view), { file, ...(message ? { seq: message.seq } : {}), ...(page ? { page } : {}), ...(seq !== undefined ? { carrier: seq } : {}) } satisfies KeptFile);
