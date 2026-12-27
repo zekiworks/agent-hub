@@ -1,7 +1,8 @@
 // What stands behind me in a call (Ümit #42764): my room, my room blurred, or a wallpaper; chosen among the call's buttons
 // or in Settings (Ümit #43624), one choice, remembered in this browser. The others get only pictures it is in, and nothing
 // of the room before it is there. The person is found on this device (backdrop-worker.ts); no picture leaves it for that.
-import { PICTURE_MS, PICTURE_SIDE } from "../src/call-video";
+import { Climb } from "../src/call-line";
+import { STEPS } from "../src/call-video";
 import type { Dressed, DressJob } from "./backdrop-worker";
 import type { Pixels } from "./dressing";
 import { h } from "./html";
@@ -55,8 +56,19 @@ export interface Dressing {
   count: number;
   /** Whom this page had shown when it was taken. */
   shown: number[];
+  /** The largest of STEPS that it keeps up with. */
+  most: number;
   close(): void;
 }
+
+/**
+ * Finding the person takes the same time for every size, blurring the room more for a larger one: 65 ms in all for the
+ * smallest and 110 for the largest on a slow computer. Larger pictures come only while they are ready as often as the smallest
+ * are taken, and the processor rests a little.
+ */
+const QUICK_MS = 80;
+const SLOW_MS = 100;
+const REST_MS = 25;
 
 /** What I see of myself then, in `view`'s place. */
 export const dressedView = h("canvas");
@@ -69,8 +81,8 @@ nobodyNote.hidden = true;
 const NOBODY_AFTER = 8;
 
 
-/** `made`: another one is there. `failed`: there will be none, nor a Dressing if that is so from the start. */
-export function dress(view: HTMLVideoElement, shownPeople: () => number[], made: () => void, failed: () => void): Dressing | undefined {
+/** `aim`: of which of STEPS the next is to be. `made`: another one is there. `failed`: there will be none, nor a Dressing if that is so from the start. */
+export function dress(view: HTMLVideoElement, aim: () => number, shownPeople: () => number[], made: () => void, failed: () => void): Dressing | undefined {
   const choice = backdrop();
   let closed = false;
   const fail = (): void => {
@@ -90,6 +102,10 @@ export function dress(view: HTMLVideoElement, shownPeople: () => number[], made:
   const taking = h("canvas");
   const others = h("canvas");
   let startedAt = 0;
+  let step: (typeof STEPS)[number] = STEPS[0];
+  /** How long one took lately. */
+  let took = 0;
+  const climb = new Climb();
   let size = "";
   let takenOf = -1;
   let shown: number[] = [];
@@ -107,11 +123,12 @@ export function dress(view: HTMLVideoElement, shownPeople: () => number[], made:
   const pace = new Pace(take);
   const capture = (): void => {
     const again = view.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || view.videoWidth === 0 || view.currentTime === takenOf;
-    if (again) return pace.in(PICTURE_MS / 4);
+    if (again) return pace.in(step.ms / 4);
+    step = STEPS[aim()]!;
     startedAt = performance.now();
     takenOf = view.currentTime;
     shown = shownPeople();
-    const scale = Math.min(1, PICTURE_SIDE / Math.max(view.videoWidth, view.videoHeight));
+    const scale = Math.min(1, step.side / Math.max(view.videoWidth, view.videoHeight));
     const [width, height] = [Math.round(view.videoWidth * scale), Math.round(view.videoHeight * scale)];
     if (taking.width !== width) taking.width = width;
     if (taking.height !== height) taking.height = height;
@@ -123,6 +140,7 @@ export function dress(view: HTMLVideoElement, shownPeople: () => number[], made:
     let wallpaper: Pixels | null | undefined;
     if (size !== `${width} ${height}`) {
       size = `${width} ${height}`;
+      took = 0;
       wallpaper = null;
       if (choice === "leaf") {
         drawLeaf(pen, width, height);
@@ -154,14 +172,21 @@ export function dress(view: HTMLVideoElement, shownPeople: () => number[], made:
     if (!nobodyNote.hidden && nobodyNote.textContent !== words) nobodyNote.textContent = words;
     dressing.count++;
     dressing.shown = shown;
+    keepUp(performance.now());
     made();
-    pace.in(Math.max(0, startedAt + PICTURE_MS - performance.now()));
+    pace.in(Math.max(0, startedAt + step.ms - performance.now(), step === STEPS[0] ? 0 : REST_MS));
+  };
+  const keepUp = (now: number): void => {
+    took = took ? took * 0.8 + (now - startedAt) * 0.2 : now - startedAt;
+    climb.to(Math.min(STEPS.length - 1, Math.max(0, climb.step + (took > SLOW_MS ? -1 : took < QUICK_MS ? 1 : 0))));
+    dressing.most = climb.step;
   };
   worker.onerror = fail;
   const dressing: Dressing = {
     others,
     count: 0,
     shown,
+    most: 0,
     close() {
       closed = true;
       pace.stop();
@@ -250,7 +275,7 @@ export function backdropSetting(): HTMLElement | string {
 function preview(id: Backdrop): HTMLCanvasElement {
   const canvas = h("canvas", `backdrop-preview${id === "blur" ? " blurred" : ""}`);
   canvas.setAttribute("aria-hidden", "true");
-  [canvas.width, canvas.height] = [PICTURE_SIDE, (PICTURE_SIDE * 3) / 4];
+  [canvas.width, canvas.height] = [STEPS[0].side, (STEPS[0].side * 3) / 4];
   if (id === "leaf") drawLeaf(canvas.getContext("2d")!, canvas.width, canvas.height);
   return canvas;
 }
