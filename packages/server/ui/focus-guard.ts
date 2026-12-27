@@ -1,7 +1,7 @@
-// Keeps the focus where the reader has it when a page changes by itself (follow.ts; Can #44376). No browser stops a page
-// in a frame from taking the focus, as it loads or seconds later, out of the message box being written in. So a frame put
-// in by itself may have it only while the reader is at the page, or writes nowhere; else whatever had it gets it back,
-// with its selection.
+// Keeps the focus where the reader has it when a page changes by itself (follow.ts; Can #44376), and on a computer when
+// one was opened (files.ts; Codex #45034). No browser stops a page in a frame from taking the focus, as it loads or
+// seconds later, out of the message box being written in. So such a frame may have it only while the reader is at the
+// page, or writes nowhere; else whatever had it gets it back, with its selection.
 //
 // What the reader's pointer does over such a frame is not seen here, so while they write, a transparent cover lies over
 // it (codex #44572). The pointer moved there, or a wheel, says that they are at the page now: the cover lets everything
@@ -28,7 +28,8 @@ interface Guard {
   /** When the page took the focus lately and had to give it back. */
   takes: number[];
 }
-const guarded = new Map<HTMLIFrameElement, Guard>();
+/** Of a page out of sight, in another tab, too: it is guarded again as it comes back. */
+const guarded = new WeakMap<HTMLIFrameElement, Guard>();
 /** What the reader gave the focus last. */
 let held: Element | null = null;
 let tab: { event: KeyboardEvent; at: number } | undefined;
@@ -71,6 +72,7 @@ window.addEventListener("focusout", ({ target }) => {
 
 /** From now on `frame` may have the focus only while the reader is there or writes nowhere, until it is released. */
 export function guardFocus(frame: HTMLIFrameElement): void {
+  if (guarded.has(frame)) return;
   const cover = h("div", "doc-cover");
   cover.setAttribute("aria-hidden", "true");
   const guard: Guard = { cover, open: false, takes: [] };
@@ -89,6 +91,7 @@ export function guardFocus(frame: HTMLIFrameElement): void {
   }
   frame.after(cover);
   guarded.set(frame, guard);
+  // From the first such page on: one look at what has the focus.
   timer ??= setInterval(lookAtFocus, LOOK_MS);
   readerHere();
 }
@@ -96,9 +99,6 @@ export function guardFocus(frame: HTMLIFrameElement): void {
 export function releaseFocus(frame: HTMLIFrameElement): void {
   guarded.get(frame)?.cover.remove();
   guarded.delete(frame);
-  if (guarded.size > 0) return;
-  clearInterval(timer);
-  timer = undefined;
 }
 
 /** The reader is in the page `frame` replaces: it has the focus from here on. */
@@ -134,7 +134,10 @@ function readerHere(): void {
 function coverPages(): void {
   // What is written in another frame is not seen here: they may be writing there.
   const writing = !!held?.matches("input, textarea, [contenteditable], iframe");
-  for (const [frame, guard] of guarded) letThrough(guard, frame === held || !writing);
+  for (const frame of document.querySelectorAll<HTMLIFrameElement>("iframe.doc-frame")) {
+    const guard = guarded.get(frame);
+    if (guard) letThrough(guard, frame === held || !writing);
+  }
 }
 
 function letThrough(guard: Guard, open: boolean): void {
