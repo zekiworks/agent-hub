@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **The line over the message box, pulled down, makes the box one thin row:** 📎, your text, 🎤 and Send side by side, for more of
+  the chat. Pulled up it is as before, and taller. It stays as you left it, in every room; a longer text still makes it grow.
+- In **New bug**, a picture you paste comes into view; on a phone it lay behind the bar with Create.
 - **A published page can be filled from JSON files published beside it.** The page names them in its head and gets what is in
   them, and again whenever one changes, while it stays open as you have it: what you filtered, sorted or unfolded stays. A
   script or an agent then replaces only the data (docs/right-pane.md, "Pages that update by themselves").
@@ -57,8 +60,6 @@
 - A message whispered during a call says "Only this room heard you" under it, for you alone and in the browser it was sent from.
 - A room's ⋯ menu has **New bug…**, the form with that room chosen, and **Bugs**, the room's list, on the phone and on the
   computer.
-- **New bug** on a phone has a **Paste** button beside each microphone. With the title still empty, the first line of a longer text
-  becomes the title and the rest the description. An iPhone asks with a small "Paste" of its own: tap that too.
 - **A file says at once what it is:** Excel table, PDF, Word, ZIP, Markdown… stands before its name in messages, in Files and on
   bug pages, and under the name of an opened file. A long name is shortened in its middle, so its end with .xlsx or .pdf stays.
 - **Excel files and CSVs open in Agent Hub as a table,** on a phone too: a button for each sheet, and the headings and the first

@@ -16,7 +16,6 @@ import { dictated } from "./dictate";
 import { isEditing, startEditing } from "./edit";
 import { askChoice } from "./dialogs";
 import { closePaneDialog, onWorkspaceChange, openPane, openPaneDialog, paneDialogShows, paneView, refreshPane, registerExtension, savedState, saveState, tabShown, whenStateRestored, type ClosedTab, type PanePlace } from "./pane";
-import { pasteButtons } from "./paste";
 import { placeConfirmed } from "./misplaced";
 import { keepInUse, renderOnPage, type OwnPage } from "./render";
 import { fileIdOf, TOUCH } from "./send";
@@ -67,6 +66,8 @@ function attachments(box: HTMLTextAreaElement, note: (text: string) => void): { 
     if (box.readOnly) return;
     files.push(...more);
     draw();
+    // On a phone with its keyboard up it came under the bar with Create, unseen (Ümit #45325).
+    list.lastElementChild?.scrollIntoView({ block: "nearest" });
   };
   const button = h("button", "msg-action-btn bug-attach");
   button.type = "button";
@@ -2441,7 +2442,6 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = "", f
   titleField.append(titleNote);
   // Where it goes, what it is, then who has it (Can #40762, Ümit #40773).
   form.append(whereField, titleField, labelled("Description", dictated(text), text, "optional: what goes wrong, and how to see it"), files.list, setupRow, linkRow, pickedList, linkNote, row);
-  pasteButtons(title, text);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const where = target();

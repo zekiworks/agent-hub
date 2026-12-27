@@ -273,10 +273,7 @@ antigravity #36958; each room has its own Workspace, Ümit #43759). 🐞 on a bu
   the title says it all; Can #32317), the people (members by @name, or nobody), Priority and Related bugs (Can #40762);
   ✕ closes it, and once filed it shows the bug's page, which has + New bug too (Ümit #32191). Fields as in New
   room, 🎤 in Title and Description (Ümit #32186). Priorities say what they mean: P0 Urgent, P1 High, P2 Normal, P3
-  Low (Ümit #32189). On a phone **Paste** stands beside each 🎤 (Ümit #44162), where the browser lets a page read the
-  clipboard (https); an iPhone then shows a Paste of its own to tap. With the title still empty, the first line of a text of
-  several lines becomes the title and the rest goes after what the description has; otherwise it goes to the cursor. A
-  text too long for the title goes to the description. The title is typed or dictated, or written from the description (Can #32051): ↻ beside it, or
+  Low (Ümit #32189). The title is typed or dictated, or written from the description (Can #32051): ↻ beside it, or
   Create with it still empty, asks the Hub's title model (`--ext title=URL,box=title`, LFM3 on bariton); when none
   comes (the model is down, or the Hub has none), the form says why under the title. A model's title left as it was
   is a draft: the first agent woken in the bug's thread, the assignee when it is online, is asked once whether it fits
