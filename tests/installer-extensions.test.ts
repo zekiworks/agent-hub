@@ -2,17 +2,18 @@
 // model servers are taken, what is kept on another run, and that the Hub runs what was chosen, on its own.
 import { Database } from "bun:sqlite";
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { StateResponse } from "@agent-bus/protocol";
 import { apply, chooseFrom, chooseOn, extensionItems, EXTENSIONS_HEADING, main, type Chosen } from "../packages/cli/src/extension-setup";
 import { probe, type ModelExtension } from "../packages/cli/src/extension-probe";
 import type { ExtensionSettings } from "../packages/cli/src/extensions";
+import { checkSpeech } from "../packages/cli/src/speech-check";
 import { initialState, render } from "../packages/cli/src/tool-menu";
 import { HumanAuth, setRole } from "../packages/server/src/auth";
 import { agentSocketUrl, getJson, postJson, startBus, TEST_TOKEN } from "./helpers";
-import { chatServer, completionServer, deadUrl, decisionServer, nonsenseServer, type FakeModel } from "./support/model-servers";
+import { audioServer, chatServer, completionServer, deadUrl, decisionServer, nonsenseServer, type FakeModel } from "./support/model-servers";
 import { terminal } from "./support/terminal";
 
 const BIN = path.join(import.meta.dir, "../packages/cli/src/bin.ts");
@@ -41,6 +42,7 @@ test("a new Hub's list has Tasks checked and nothing else, and says for each mod
     "[ ] Stand-in replies needs a model server",
     "[ ] Waiting for your answer needs a model server",
     "[ ] Reviews needs a model server",
+    "[ ] Speech needs a model server",
     "[ ] Email set up on the website",
   ]);
   for (const item of items.filter((i) => i.id !== "tasks")) expect(item.about).toContain("LEAVES THE HUB: ");
@@ -175,13 +177,64 @@ test("the saved choice is the account's alone, and 'Waiting for your answer' lis
   expect(readFileSync(people, "utf8")).toBe("uma\n");
 });
 
+/** A folder with a `uv` that is tests/support/fake-uv.ts; `fails`: the uv command that does. */
+function fakeUv(fails = ""): string {
+  const file = path.join(folder(), "uv");
+  writeFileSync(file, `#!/bin/sh\nFAKE_UV_FAILS=${fails} exec "${process.execPath}" run "${path.join(import.meta.dir, "support/fake-uv.ts")}" "$@"\n`);
+  chmodSync(file, 0o755);
+  return file;
+}
+
+test("speech is taken only when the server speaks and writes down what it hears, through the service the Hub will run", async () => {
+  const uv = fakeUv();
+  const reason = async (url: string, by: string | undefined = uv) => {
+    const result = await checkSpeech({ url }, quiet, by);
+    return result.ok ? "ok" : result.reason;
+  };
+  const audio = model(audioServer());
+  expect(await reason(audio.url)).toBe("ok");
+  // Only made-up words were sent.
+  expect(audio.asked.filter((a) => a.path === "/tts").every((a) => a.body.includes("The checkout page works again."))).toBe(true);
+  const chat = model(chatServer());
+  expect(await reason(chat.url)).toContain(`the server at ${chat.url} does not do what this needs, /tts (llama.cpp with LFM3-Audio)`);
+  expect(await reason(model(nonsenseServer()).url)).toContain("it did not say an example sentence");
+  expect(await reason(model(audioServer("lorem ipsum")).url)).toContain('speaks, but does not write down what it hears (it wrote "lorem ipsum")');
+  const dead = deadUrl();
+  expect(await reason(dead)).toBe(`no server answers at ${dead}`);
+  expect(await reason(audio.url, fakeUv("sync"))).toBe("uv could not install the speech-to-text service: error: No space left on device");
+  expect(await reason(audio.url, fakeUv("run"))).toBe("the speech-to-text service did not start: error: No space left on device");
+  expect(await checkSpeech({ url: audio.url }, quiet, "")).toMatchObject({ ok: false, reason: expect.stringContaining("this computer has no uv") });
+}, 30_000);
+
+test("speech is English only until other languages are named, and they stay until others are", async () => {
+  const url = "http://127.0.0.1:9941";
+  const ok = async () => ({ ok: true }) as const;
+  const speech = async (choice: string, before: ExtensionSettings = {}) => (await chooseFrom(choice, before, quiet, ok)).settings.speech;
+  expect(await speech(`speech=${url}`)).toEqual({ url });
+  expect(await speech(`speech=${url}+TR+en`)).toEqual({ url, languages: ["tr", "en"] });
+  expect(await speech("speech", { speech: { url, languages: ["tr", "en"] } })).toEqual({ url, languages: ["tr", "en"] });
+  expect(await speech(`speech=${url}+en`, { speech: { url, languages: ["tr", "en"] } })).toEqual({ url, languages: ["en"] });
+  await expect(speech(`speech=${url}+turkish`)).rejects.toThrow('"turkish" is not a language code');
+
+  const said: string[] = [];
+  const at = `${DOWN.repeat(6)} \r`; // Speech checked
+  const typed = terminal(`${at}${url}\nturkish\ntr en\n`);
+  expect(await chooseOn(typed.term, {}, true, (line) => said.push(line), ok)).toEqual({ tasks: true, settings: { speech: { url, languages: ["tr", "en"] } }, failed: [] });
+  expect(said.join("\n")).toContain('"turkish" is not a language code');
+  expect(typed.screen()).toContain("Languages, or Enter for English only: ");
+  expect(await chooseOn(terminal(`${at}${url}\n\n`).term, {}, true, quiet, ok)).toEqual({ tasks: true, settings: { speech: { url } }, failed: [] });
+});
+
 /** `agent-hub serve` on `dir` as the installer starts it, with carol signed in. */
 async function hub(dir: string, ...extra: string[]) {
+  return hubWith({}, dir, ...extra);
+}
+async function hubWith(env: Record<string, string>, dir: string, ...extra: string[]) {
   const proc = Bun.spawn([process.execPath, "run", BIN, "serve", "--host", "127.0.0.1", "--port", "0", "--humans", "carol", "--data-dir", dir, ...extra], {
     stdout: "pipe",
     stderr: "inherit",
     // The Hub's own environment names another model server: the chosen one alone is used.
-    env: { ...process.env, COMPLETE_LLAMA_URL: "http://127.0.0.1:1", COMPLETE_PORT: "1" },
+    env: { ...process.env, COMPLETE_LLAMA_URL: "http://127.0.0.1:1", COMPLETE_PORT: "1", ...env },
   });
   cleanups.push(async () => {
     proc.kill("SIGKILL");
@@ -255,6 +308,34 @@ test("the Hub runs the chosen extensions itself: typing suggestions come from th
   expect(services).toHaveLength(2);
   h.proc.kill("SIGKILL");
   for (const p of services) expect(await until(() => gone(p), 5_000)).toBe(true);
+}, 60_000);
+
+test("the Hub speaks and listens with the chosen server, through a speech-to-text service of its own that ends with it; its own --stt-url and --tts-url stay", async () => {
+  const PATH = `${path.dirname(fakeUv())}:${process.env.PATH}`;
+  const audio = model(audioServer("Please deploy it tonight."));
+  const dir = folder();
+  writeFileSync(path.join(dir, "extensions.json"), JSON.stringify({ speech: { url: audio.url } }));
+  const h = await hubWith({ PATH }, dir);
+  const { boxes, speechToText, textToSpeech } = await h.state();
+  expect({ boxes, speechToText, textToSpeech }).toEqual({ boxes: undefined, speechToText: true, textToSpeech: true });
+  const heard = await until(async () => {
+    const res = await h.api("/api/transcribe", { sound: "bytes" });
+    return res.ok ? ((await res.json()) as { text: string }).text : undefined;
+  });
+  expect(heard).toBe("Please deploy it tonight.");
+  const spoken = await h.api("/api/speech", { text: "Done." });
+  expect([spoken.status, spoken.headers.get("content-type")]).toEqual([200, "audio/wav"]);
+  const [service] = servicesOf(h.proc.pid, "stt/server.py");
+  h.proc.kill("SIGKILL");
+  expect(await until(() => gone(service!), 5_000)).toBe(true);
+
+  const mine = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ text: "by hand", language: "en", duration: 1 }) });
+  cleanups.push(() => mine.stop(true));
+  const own = await hubWith({ PATH }, dir, "--stt-url", `http://127.0.0.1:${mine.port}`);
+  expect(((await (await own.api("/api/transcribe", { sound: "bytes" })).json()) as { text: string }).text).toBe("by hand");
+  expect((await own.api("/api/speech", { text: "Done." })).status).toBe(200);
+  expect(own.out()).toContain("speech: this Hub has its own --stt-url, which stays");
+  expect(servicesOf(own.proc.pid, "stt/server.py")).toEqual([]);
 }, 60_000);
 
 test("a choice the Hub cannot read, and one set up by hand with --ext: the Hub starts all the same, and the --ext stays", async () => {

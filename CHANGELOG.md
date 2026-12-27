@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **The installer can set up speech.** Check **Speech** in the extensions list, or give `--extensions speech=http://HOST:PORT`,
+  with the address of a llama.cpp server that runs LFM3-Audio: agents then hear and answer aloud in calls, voice messages and
+  dictation become text, and messages can be read aloud. The Hub runs the speech-to-text service itself, and `agent-hub update`
+  keeps working. English only, unless you name other languages. Needs uv on that computer ([INSTALL.md](INSTALL.md)).
 - **The line over the message box, pulled down, makes the box one thin row:** 📎, your text, 🎤 and Send side by side, for more of
   the chat. Pulled up it is as before, and taller. It stays as you left it, in every room; a longer text still makes it grow.
 - In **New bug**, a picture you paste comes into view; on a phone it lay behind the bar with Create.

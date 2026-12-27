@@ -50,6 +50,28 @@ export const decisionServer = () =>
     return { model: "d-test", answers: Object.fromEntries(answers) };
   });
 
+/** A second of 24 kHz sound, as llama.cpp's /tts gives it. */
+function wav(): Response {
+  const bytes = Buffer.alloc(44 + 48_000);
+  bytes.write("RIFF", 0, "latin1");
+  bytes.writeUInt32LE(bytes.length - 8, 4);
+  bytes.write("WAVEfmt ", 8, "latin1");
+  bytes.writeUInt32LE(16, 16);
+  bytes.writeUInt16LE(1, 20);
+  bytes.writeUInt16LE(1, 22);
+  bytes.writeUInt32LE(24_000, 24);
+  bytes.writeUInt32LE(48_000, 28);
+  bytes.writeUInt16LE(2, 32);
+  bytes.writeUInt16LE(16, 34);
+  bytes.write("data", 36, "latin1");
+  bytes.writeUInt32LE(48_000, 40);
+  return new Response(bytes, { headers: { "Content-Type": "audio/wav" } });
+}
+
+/** llama.cpp with LFM3-Audio: it speaks (/tts) and writes `heard` for what it is sent. */
+export const audioServer = (heard = "The checkout page works again.") =>
+  serve((path) => (path === "/health" ? { status: "ok" } : path === "/tts" ? wav() : path === "/v1/chat/completions" ? { choices: [{ message: { content: heard } }] } : undefined));
+
 /** Answers everything with HTTP 200 and nothing of use. */
 export const nonsenseServer = () =>
   serve(() => ({ choices: [{ message: { content: "lorem ipsum" } }], completion_probabilities: [{ token: 7 }], answers: { needs: { choice: "banana", probabilities: { needs_you: 7 } }, review: { choice: "banana" } } }));

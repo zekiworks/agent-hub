@@ -52,6 +52,27 @@ if ENGLISH_ONLY and not LIQUID_URL:
     sys.exit("stt: STT_ENGLISH_ONLY=1 needs an LFM3-Audio server in STT_LIQUID_URL")
 
 
+def end_with_hub() -> None:
+    """Run by the Hub (its extension "speech"), it ends when the Hub is gone, killed outright too."""
+    hub = int(os.environ.get("AGENT_HUB_PARENT_PID") or 0)
+    if hub <= 0:
+        return
+
+    def watch() -> None:
+        while True:
+            time.sleep(1)
+            try:
+                os.kill(hub, 0)
+            except ProcessLookupError:
+                os._exit(0)
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
+# Before the model is loaded: that may take minutes.
+end_with_hub()
+
+
 def load() -> tuple[WhisperModel, str]:
     """The model, and where it runs: on STT_DEVICE; on the CPU when the card cannot take it now (full, or without the CUDA 12 libraries)."""
     if DEVICE != "cpu":
@@ -243,4 +264,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     what = f"English only, LFM3-Audio at {LIQUID_URL}," if ENGLISH_ONLY else f"{MODEL} ({runs_on})"
     print(f"stt: {what} on http://{HOST}:{PORT}", file=sys.stderr, flush=True)
-    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
+    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    # The Hub reads this line: it listens now.
+    print(f"stt on http://{HOST}:{PORT}/", flush=True)
+    server.serve_forever()

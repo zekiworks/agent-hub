@@ -495,7 +495,7 @@ as_maya 'mkdir -p ~/bin && printf "#!/bin/sh\necho qwen 0.28.0\n" > ~/bin/qwen &
 # The menu (Can #35625) reads the keys typed ahead one at a time, so the Live answer after them is left for its question.
 check "terminal run exits 0" run_log tty 'printf "Maya\n \n\ny\n" | PATH=$HOME/bin:$PATH script -qec "sh </srv/install.sh" /dev/null'
 check "asked the name" has tty "Your name on the Hub"
-check "showed the extensions, with only Tasks checked" sh -c "grep -q 'Select Agent Hub extensions you want to include in your installation:' '$TMP/tty.log' && grep -qE '\[x\] Tasks and bugs' '$TMP/tty.log' && ! grep -qE '\[x\] (Typing|Generated|Stand-in|Waiting|Reviews|Email)' '$TMP/tty.log'"
+check "showed the extensions, with only Tasks checked" sh -c "grep -q 'Select Agent Hub extensions you want to include in your installation:' '$TMP/tty.log' && grep -qE '\[x\] Tasks and bugs' '$TMP/tty.log' && ! grep -qE '\[x\] (Typing|Generated|Stand-in|Waiting|Reviews|Speech|Email)' '$TMP/tty.log'"
 check "Enter kept them: the Hub was not restarted for them" lacks tty "Changing the Hub's extensions"
 check "showed the tools menu" has tty "Select the coding tool integrations you want to use:"
 check "with qwen, found, checked" grep -qE '\[x\] Qwen Code +found' "$TMP/tty.log"

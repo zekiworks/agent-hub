@@ -6,7 +6,7 @@
 
 /** What each service prints once it listens: "task-ext on http://127.0.0.1:7834/", "ask extension on http://…, …". */
 const STARTED = /^[a-z-]+(?: extension)? on (http:\/\/127\.0\.0\.1:(\d+))(?:[/,]|$)/;
-const START_TIMEOUT_MS = 30_000;
+const START_MS = 30_000;
 /** After it ends: started again after 2 s, then twice as long each time it ends within a minute, up to a minute. */
 const RESTART_MS = 2_000;
 const RESTART_MAX_MS = 60_000;
@@ -18,14 +18,18 @@ export interface ServiceOptions {
   label: string;
   /** Its name in messages: "the Tasks service". */
   what: string;
-  /** Its server.ts. */
-  script: string;
+  /** The program and its arguments; bunScript for a server.ts. */
+  command: string[];
   /** The port it listens on, or 0 for a free one of its choice, kept from then on. */
   port: number;
   /** Its settings, given the port; undefined takes a variable of the Hub's own environment away. */
   env: (port: number) => Record<string, string | undefined>;
   log?: (line: string) => void;
+  /** It may take this long until it listens (default 30 s). */
+  startMs?: number;
 }
+
+export const bunScript = (file: string): string[] => [process.execPath, "run", file];
 
 export interface ServiceProcess {
   /** Its address once it first listens; rejects when it ends (it is started again all the same) or takes too long. */
@@ -35,7 +39,7 @@ export interface ServiceProcess {
   stop(): Promise<void>;
 }
 
-export function startService({ label, what, script, env, log = (line) => console.log(line), ...options }: ServiceOptions): ServiceProcess {
+export function startService({ label, what, command, env, log = (line) => console.log(line), startMs = START_MS, ...options }: ServiceOptions): ServiceProcess {
   let port = options.port;
   let stopping = false;
   let child: Bun.Subprocess<"ignore", "pipe", "inherit"> | undefined;
@@ -47,15 +51,15 @@ export function startService({ label, what, script, env, log = (line) => console
   const spawn = (): Promise<string> => {
     const vars: Record<string, string | undefined> = { ...process.env, AGENT_HUB_PARENT_PID: String(process.pid), ...env(port) };
     for (const [name, value] of Object.entries(vars)) if (value === undefined) delete vars[name];
-    const proc = Bun.spawn([process.execPath, "run", script], { env: vars, stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+    const proc = Bun.spawn(command, { env: vars, stdin: "ignore", stdout: "pipe", stderr: "inherit" });
     child = proc;
     startedAt = Date.now();
     const { promise, resolve, reject } = Promise.withResolvers<string>();
     // One that never listens is stopped, so its end starts it again (Codex #34391).
     const timer = setTimeout(() => {
-      reject(new Error(`${what} did not start within ${START_TIMEOUT_MS / 1000} s`));
+      reject(new Error(`${what} did not start within ${startMs / 1000} s`));
       proc.kill();
-    }, START_TIMEOUT_MS);
+    }, startMs);
     void (async () => {
       let rest = "";
       const decoder = new TextDecoder();

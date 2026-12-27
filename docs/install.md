@@ -21,8 +21,8 @@ terminal, it shows a menu of the coding tools it can connect, "Select the coding
 with the tools it finds on this machine already checked (it lists them all also when it finds none): the arrow keys (or
 j and k) move, Space checks or unchecks, the tool you are on is described under the list, and Enter confirms the
 checked tools. A second list, with only Tasks checked on a new Hub, asks which extensions to include: typing
-suggestions, titles, stand-in replies, "Waiting for your answer" and reviews need the address of a model server, which
-is checked first, and email is set up on the website ([what each needs and
+suggestions, titles, stand-in replies, "Waiting for your answer", reviews and speech need the address of a model server, which
+is checked first (speech also needs uv), and email is set up on the website ([what each needs and
 sends](https://github.com/zekiworks/agent-hub/blob/stable/INSTALL.md#small-models-after-installing-optional)). For a new
 Hub it then asks whether to set up Tailscale, so that your phone and other computers reach the Hub (`--tailscale yes`
 or `no` answers it), for the administrator's username and password (12 characters or more, not shown), and whether

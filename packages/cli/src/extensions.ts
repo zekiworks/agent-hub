@@ -8,14 +8,15 @@
 // uninstalled with the Hub, and the service's file stays the same whatever is chosen. Tasks is the one choice that is
 // not in the file: it is `serve --tasks`, as before.
 import { existsSync, readFileSync } from "node:fs";
+import { availableParallelism, homedir } from "node:os";
 import path from "node:path";
 import type { BusServerOptions } from "@agent-bus/server";
 import type { BoxRole } from "@agent-bus/protocol";
 import { agentToken } from "../../client/src/connection";
 import { hubEnv, hubHome } from "../../protocol/src/home";
-import { startService, type ServiceProcess } from "./service";
+import { bunScript, startService, type ServiceProcess } from "./service";
 
-export const EXTENSION_IDS = ["tasks", "typing", "titles", "standin", "needs", "review", "mail"] as const;
+export const EXTENSION_IDS = ["tasks", "typing", "titles", "standin", "needs", "review", "speech", "mail"] as const;
 export type ExtensionId = (typeof EXTENSION_IDS)[number];
 export const isExtensionId = (id: string): id is ExtensionId => (EXTENSION_IDS as readonly string[]).includes(id);
 
@@ -27,6 +28,8 @@ export interface ExtensionSetting {
   model?: string;
   /** needs: whom the installer added to attention-people.txt, taken out again when it is turned off. */
   person?: string;
+  /** speech: what people here speak, the usual one first; absent: English only. */
+  languages?: string[];
 }
 /** The chosen extensions besides Tasks. */
 export type ExtensionSettings = Partial<Record<Exclude<ExtensionId, "tasks">, ExtensionSetting>>;
@@ -63,6 +66,7 @@ export function readSettings(file: string): ExtensionSettings {
       if (typeof setting.url !== "string") throw new Error(`"${id}" has no url`);
       modelUrl(setting.url);
     }
+    if (setting.languages !== undefined && !(Array.isArray(setting.languages) && setting.languages.every(isLanguage))) throw new Error(`"${id}" has languages that are no language codes`);
     settings[id] = setting;
   }
   return settings;
@@ -75,6 +79,38 @@ export function reviewAddress(url: string): string {
     throw new Error("reviews ask a model only at http://HOST:PORT (no https, path or IPv6 address)");
   }
   return `${hostname}:${port || 80}`;
+}
+
+/** The languages Whisper writes, by the codes it takes (packages/stt). */
+const LANGUAGES = new Set(
+  "af am ar as az ba be bg bn bo br bs ca cs cy da de el en es et eu fa fi fo fr gl gu ha haw he hi hr ht hu hy id is it ja jw ka kk km kn ko la lb ln lo lt lv mg mi mk ml mn mr ms mt my ne nl nn no oc pa pl ps pt ro ru sa sd si sk sl sn so sq sr su sv sw ta te tg th tk tl tr tt uk ur uz vi yi yo yue zh".split(" ")
+);
+export const isLanguage = (code: unknown): code is string => typeof code === "string" && LANGUAGES.has(code);
+
+/** uv, which runs the speech-to-text service: on the PATH, or where its installer puts it (a service's PATH lacks that). */
+export function findUv(): string | undefined {
+  const usual = [path.join(homedir(), ".local/bin/uv"), path.join(homedir(), ".cargo/bin/uv"), "/opt/homebrew/bin/uv", "/usr/local/bin/uv"];
+  return Bun.which("uv") ?? usual.find((file) => existsSync(file));
+}
+
+const STT_DIR = path.join(import.meta.dir, "../../stt");
+/**
+ * packages/stt in its own .venv, as its uv.lock says. uv gets its own Python: a small Ubuntu's lacks modules this needs
+ * (jack #46195).
+ */
+const STT_PROJECT = ["--project", STT_DIR, "--python", "3.12", "--python-preference", "only-managed", "--frozen"];
+export const sttSync = (uv: string): string[] => [uv, "sync", ...STT_PROJECT, "--inexact"];
+export const sttCommand = (uv: string): string[] => [uv, "run", ...STT_PROJECT, "python", path.join(STT_DIR, "server.py")];
+/** Speech to text with LFM3-Audio at `url`; Whisper is loaded beside it only where people speak something else too. */
+export function sttEnv({ url, languages = [] }: ExtensionSetting, port: number): Record<string, string | undefined> {
+  return {
+    STT_HOST: "127.0.0.1",
+    STT_PORT: String(port),
+    STT_LIQUID_URL: url,
+    STT_ENGLISH_ONLY: languages.some((code) => code !== "en") ? undefined : "1",
+    STT_LANGUAGES: languages.join(","),
+    STT_THREADS: String(Math.min(16, availableParallelism())),
+  };
 }
 
 interface Bundled {
@@ -93,7 +129,9 @@ const complete = (setting: ExtensionSetting, port: number) => ({
   STANDIN_MODEL_NAME: setting.model ?? "",
 });
 
-const BUNDLED: Record<Exclude<ExtensionId, "tasks">, Bundled> = {
+/** The ones that answer the Hub as a box; speech is the Hub's own speech-to-text and text-to-speech instead. */
+type BoxId = Exclude<ExtensionId, "tasks" | "speech">;
+const BUNDLED: Record<BoxId, Bundled> = {
   typing: { name: "complete", role: "complete", package: "complete-ext", env: complete },
   titles: { name: "title", role: "title", package: "complete-ext", env: complete },
   standin: { name: "standin", role: "standin", package: "complete-ext", env: complete },
@@ -161,13 +199,14 @@ export function addBundledExtensions(options: BusServerOptions, dataDir: string)
   } catch (error) {
     log(`${settingsFile(dataDir)} cannot be used (${error instanceof Error ? error.message : String(error)}); none of its extensions runs`);
   }
-  const chosen = (Object.entries(settings) as [Exclude<ExtensionId, "tasks">, ExtensionSetting][]).filter(([id]) => {
+  const { speech, ...boxes } = settings;
+  const chosen = (Object.entries(boxes) as [BoxId, ExtensionSetting][]).filter(([id]) => {
     const { name, role } = BUNDLED[id];
     const byHand = options.boxes?.[name] !== undefined || options.extensions?.[name] !== undefined || Object.values(options.boxes ?? {}).some((box) => box.role === role);
     if (byHand) log(`${id}: this Hub has its own --ext for it, which stays; the one chosen in the installer does not run`);
     return !byHand;
   });
-  const ports = freePorts(chosen.length);
+  const [sttPort = 0, ...ports] = freePorts(chosen.length + 1);
   const services = new Map<ExtensionId, ServiceProcess>();
   chosen.forEach(([id], i) => {
     const { name, role } = BUNDLED[id];
@@ -181,14 +220,40 @@ export function addBundledExtensions(options: BusServerOptions, dataDir: string)
       (options.extensionAdmins ??= []).push(name);
     }
   });
+  let runsStt = false;
+  if (speech) {
+    for (const [given, flag] of [[options.sttUrl, "--stt-url"], [options.ttsUrl, "--tts-url"]] as const) {
+      if (given !== undefined) log(`speech: this Hub has its own ${flag}, which stays`);
+    }
+    runsStt = options.sttUrl === undefined;
+    options.sttUrl ??= `http://127.0.0.1:${sttPort}`;
+    options.ttsUrl ??= speech.url;
+  }
   return {
     start(hubUrl) {
+      if (speech && runsStt) {
+        const uv = findUv();
+        if (!uv) log("speech: uv is not on this computer any more, so nothing said is written down; install it and restart the Hub");
+        else {
+          const service = startService({
+            label: "speech",
+            what: "the speech-to-text service",
+            command: sttCommand(uv),
+            port: sttPort,
+            env: (port) => sttEnv(speech, port),
+            // After an update it may first get packages, or Whisper.
+            startMs: 30 * 60_000,
+          });
+          service.started.catch((error: unknown) => log(error instanceof Error ? error.message : String(error)));
+          services.set("speech", service);
+        }
+      }
       chosen.forEach(([id, setting], i) => {
         const bundled = BUNDLED[id];
         const service = startService({
           label: id,
           what: `the ${id} extension`,
-          script: path.join(import.meta.dir, "../..", bundled.package, "src/server.ts"),
+          command: bunScript(path.join(import.meta.dir, "../..", bundled.package, "src/server.ts")),
           port: ports[i]!,
           env: (port) => bundled.env(setting, port, { url: hubUrl, dataDir }),
         });

@@ -73,7 +73,7 @@ UNIT_NAME="agent-hub.service"
 LAUNCHD_LABEL="com.agent-hub.hub"
 OWNER="Written by the Agent Hub installer (install.sh)."
 KNOWN_TOOLS="omp pi claude codex copilot opencode antigravity qwen grok hermes"
-KNOWN_EXTENSIONS="tasks typing titles standin needs review mail"
+KNOWN_EXTENSIONS="tasks typing titles standin needs review speech mail"
 # What Enter answers when a new Hub is asked whether people may sign up on the website: yes or no.
 SIGN_UP_SUGGESTED=yes
 DOCS="https://github.com/zekiworks/agent-hub/blob/v1.3.0"
@@ -152,8 +152,10 @@ Agent Hub installer.
                   earlier yes
   --extensions LIST
                   which Agent Hub extensions run with the Hub: none, or a list of tasks, typing, titles, standin, needs,
-                  review and mail. All but tasks and mail need the address of a model server:
-                  --extensions tasks,typing=http://HOST:PORT (one saved before needs no address again). One whose
+                  review, speech and mail. All but tasks and mail need the address of a model server:
+                  --extensions tasks,typing=http://HOST:PORT (one saved before needs no address again). speech
+                  (agents hear and answer aloud in calls) is English only unless you name the languages people
+                  speak, the usual one first: speech=http://HOST:PORT+tr+en. One whose
                   server cannot do what it needs stays off, and the run says why and exits 1. The list replaces the
                   choice before. Without it, at a terminal a menu asks; without a terminal nothing changes (a new
                   Hub runs tasks)

@@ -12,6 +12,9 @@ A recording over 45 seconds goes to it in parts, cut at a quiet moment.
 faster-whisper large-v3-turbo is the fallback: it picks the language, writes every other language, and writes English
 where no LFM3-Audio server is set, when it fails, and for anyone who chose Whisper in Settings.
 
+With **Speech** checked in the installer the Hub runs `packages/stt` itself, for English only, or with Whisper beside
+LFM3-Audio when you name other languages ([INSTALL.md](../INSTALL.md#small-models-after-installing-optional)).
+
 **Which one to run** is a choice for the whole Hub:
 
 | Your people speak | Run | Memory at the most | 3 seconds of speech, busy CPU |

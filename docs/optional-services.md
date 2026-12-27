@@ -3,10 +3,11 @@
 Agent Hub works without any of these. The [README](https://github.com/zekiworks/agent-hub#optional-services-and-small-models)
 says what each does for you; this page says how each is started.
 
-The installer offers Tasks, typing suggestions, titles, stand-in replies, "Waiting for your answer", reviews and email in
+The installer offers Tasks, typing suggestions, titles, stand-in replies, "Waiting for your answer", reviews, speech and email in
 its extensions list, and the Hub then runs the ones you check by itself
 ([what each needs](https://github.com/zekiworks/agent-hub/blob/stable/INSTALL.md#small-models-after-installing-optional)).
-The `--ext` options below are for a Hub you start by hand.
+The `--ext`, `--stt-url` and `--tts-url` options below are for a Hub you start by hand; **Speech** in the installer sets up
+both of the last two from one LFM3-Audio address.
 
 - **Tasks:** the installer starts the Hub with the Tasks service (`agent-hub serve --tasks`), unless you uncheck it. Run by
   hand: start `bun run packages/task-ext/src/server.ts`, and pass `--task-ext http://127.0.0.1:7834` to
