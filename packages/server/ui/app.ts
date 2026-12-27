@@ -100,10 +100,11 @@ const placeKey = (view: View, thread: number | undefined): string => `${viewHash
 async function showStartOf(left: number, id: string): Promise<void> {
   const place = location.hash;
   const moves = ownMoves;
-  /** What stands for the thread here: out of a sub-thread straight into the room, the thread it is in. */
+  /** What stands for the thread here: out of a sub-thread straight into the room, the thread it is in; the thread of a
+   *  reply a link named as one. */
   const start = (): number => {
-    const { parentOf } = threadsOf(state.caches.get(id)?.messages ?? []);
-    let seq = left;
+    const { parentOf, rootOf } = threadsOf(state.caches.get(id)?.messages ?? []);
+    let seq = rootOf.get(left) ?? left;
     for (let up = parentOf.get(seq); up !== undefined && up !== state.thread; up = parentOf.get(seq)) seq = up;
     return seq;
   };
@@ -119,7 +120,9 @@ async function showStartOf(left: number, id: string): Promise<void> {
   if (state.thread !== undefined) return;
   if (!state.caches.has(id)) await loadMessages(id);
   const seq = start();
-  await loadEarlierUntil(id, seq, threadsOf(state.caches.get(id)?.messages ?? []).latest.get(seq)?.seq);
+  // Where it stands is its newest reply; while its replies are still on their way, back to its first message, though that
+  // comes with them (Codex #45000).
+  await loadEarlierUntil(id, seq, threadsOf(state.caches.get(id)?.messages ?? []).latest.get(seq)?.seq ?? seq);
   // Not when I went on, or scrolled, meanwhile.
   if (location.hash === place && ownMoves === moves) show();
 }
