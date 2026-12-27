@@ -5251,6 +5251,20 @@ ul.md-list ul.md-list { list-style: circle; }
   background: var(--accent-soft);
   color: var(--accent);
 }
+/* In words what Share does and that it wants another tap (Ümit #46103): the colour alone went unseen. */
+.file-send-btn:has(.icon-label) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  padding: 0 10px;
+  white-space: nowrap;
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.file-send-btn .icon-label {
+  font-size: 14px;
+}
 /* Share all files says what it does and how far it got in words beside its icon: a phone has no hover for the title.
    Its words in the page's text colour on the soft accent, in every state: the accent's blue under them read poorly. */
 .msg-share-all-btn,

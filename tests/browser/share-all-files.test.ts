@@ -95,6 +95,50 @@ const downloads = (page: Page) => page.evaluate(() => (window as unknown as { do
 /** The words a button shows on screen, as someone without hover sees them; nothing while it is not on screen. */
 const shownText = (button: Locator) => button.evaluate((b: HTMLElement) => (b.checkVisibility() ? b.innerText.trim() : ""));
 
+browserTest("on a phone, one file's Share says in words that it fetches and wants a second tap, and a redraw meanwhile loses nothing (Ümit #46103)", async () => {
+  const page = await open("sheet", true);
+  try {
+    const message = page.locator("li.msg", { hasText: "one film only" }).first();
+    const share = message.getByRole("button", { name: "Share single.mp4 with another app" });
+    await share.waitFor({ timeout: 10_000 });
+    expect(await shownText(share)).toBe("");
+    const { promise: answered, resolve: answer } = Promise.withResolvers<void>();
+    await page.route(/\/api\/files\//, async (route) => {
+      await answered;
+      await route.continue();
+    });
+    await share.evaluate((b: HTMLElement) => (b.dataset.first = ""));
+    await share.tap();
+    const loading = message.getByRole("button", { name: "Getting the file…" });
+    await loading.waitFor({ timeout: 10_000 });
+    expect(await shownText(loading)).toBe("Getting the file…");
+    if (process.env.SHOTS) await message.screenshot({ path: `${process.env.SHOTS}/share-loading.png` });
+    // The room is left and opened again: the message has a new button, which goes on where the first one was.
+    await page.evaluate(() => void (location.hash = "#/bugs"));
+    await loading.waitFor({ state: "hidden", timeout: 10_000 });
+    await page.evaluate((id) => void (location.hash = `#/c/${encodeURIComponent(id)}`), chat);
+    await loading.waitFor({ timeout: 10_000 });
+    expect(await loading.evaluate((b: HTMLElement) => "first" in b.dataset)).toBe(false);
+    answer();
+    const ready = message.getByRole("button", { name: "Ready — tap Share again" });
+    await ready.waitFor({ timeout: 10_000 });
+    expect(await shownText(ready)).toBe("Ready — tap Share again");
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 700 });
+      const [button, card] = [(await ready.boundingBox())!, (await message.locator(".msg-file").boundingBox())!];
+      expect(button.height).toBeGreaterThanOrEqual(32);
+      expect(button.x >= card.x && button.x + button.width <= card.x + card.width && button.y + button.height <= card.y + card.height).toBe(true);
+      if (process.env.SHOTS) await message.screenshot({ path: `${process.env.SHOTS}/share-ready-${width}.png` });
+    }
+    await ready.tap();
+    await share.waitFor({ timeout: 10_000 });
+    expect(await shownText(share)).toBe("");
+    expect((await shares(page)).at(-1)).toEqual({ onTap: true, files: [{ name: "single.mp4", type: "video/mp4", size: 500 }] });
+  } finally {
+    await page.context().close();
+  }
+});
+
 browserTest("on a phone, Share all files fetches every file on the first tap and shares them all at once on the second", async () => {
   const page = await open("sheet", true);
   try {

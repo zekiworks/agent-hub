@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Share on a video or file says what it does.** On a phone it first gets the file, and may then want a second tap; under a
+  message only its colour changed, so nothing seemed to happen. It now says **Getting the file…** and **Ready — tap Share
+  again**, and a new message in between no longer makes it start over. The phone's list then has Save Video and Copy.
+
 ## 1.4.0 (2026-12-28)
 
 Details: [docs/releases/v1.4.0.md](docs/releases/v1.4.0.md).
