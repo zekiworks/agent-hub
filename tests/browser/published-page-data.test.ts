@@ -59,8 +59,8 @@ async function update(version: number, name: string, body: string): Promise<void
   if (!res.ok) throw new Error(`update: ${res.status} ${await res.text()}`);
 }
 
-const frame = (page: Page): FrameLocator => page.frameLocator("#pane-body .pane-host:not([hidden]) .doc-view:not(.doc-behind) iframe.doc-frame");
-const heard = (page: Page): Promise<string[]> => frame(page).locator("#heard li").allTextContents();
+const frame = (page: Page, host = ".pane-host:not([hidden])"): FrameLocator => page.frameLocator(`#pane-body ${host} .doc-view:not(.doc-behind) iframe.doc-frame`);
+const heard = (page: Page, host?: string): Promise<string[]> => frame(page, host).locator("#heard li").allTextContents();
 /** Waits until the page has heard `count` times, and a moment for more than that. */
 async function hears(page: Page, count: number): Promise<string[]> {
   await frame(page).locator("#heard li").nth(count - 1).waitFor({ state: "attached", timeout: 10_000 });
@@ -153,6 +153,36 @@ browserTest("a page taken out of what is published hears no more, not after star
     await Bun.sleep(400);
     expect(await page.evaluate(() => (window as unknown as { heard: string[] }).heard)).toEqual([gone]);
     expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("what comes only after the page is out of sight and no longer published is not handed over", async () => {
+  const id = await room();
+  const scores = await publish(id, "scores.json", '{"solved":1}');
+  const itself = await publish(id, "results.html", results(["scores.json"]));
+  const { page, context } = await open(id);
+  try {
+    await frame(page).getByText("1 solved").waitFor({ timeout: 10_000 });
+    const late = Promise.withResolvers<void>();
+    const asked = Promise.withResolvers<void>();
+    await page.route(/\/api\/files\/f_/, async (route) => {
+      asked.resolve();
+      await late.promise;
+      await route.continue();
+    });
+    await update(scores, "scores.json", '{"solved":2}');
+    await asked.promise;
+    await page.locator('#ws-rail [data-ext="search"]').click();
+    await page.locator(".search-input").waitFor({ timeout: 5000 });
+    await fetch(`${hub.url}/api/conversations/${encodeURIComponent(id)}/published/${itself}`, { method: "DELETE", headers: { "Content-Type": "application/json", ...hub.as("carol") }, body: JSON.stringify({ from: "carol" }) });
+    await Bun.sleep(500);
+    late.resolve();
+    await Bun.sleep(700);
+    expect(await heard(page, "")).toEqual(['scores.json: {"solved":1}']);
+    await page.locator("#pane-tabs, .pane-tabs").getByText("results.html").first().click({ timeout: 5000 });
+    expect((await hears(page, 2)).slice(1)).toEqual(["scores.json: This page gets no data: it is not published in this conversation."]);
   } finally {
     await context.close();
   }

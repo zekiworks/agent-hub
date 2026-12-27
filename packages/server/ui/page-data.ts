@@ -119,6 +119,9 @@ async function tell(feed: Feed, name: string, held: Held): Promise<void> {
   const said = await held.said.catch(() => undefined);
   // The page has started again since, or it is told something newer: another file, or that it gets none any more.
   if (feed.start !== start || feed.held.get(name) !== held) return;
+  // While it came the page may have been taken out of what is published, which one out of sight has not looked at yet, nor
+  // any while the list is asked for: `bring` decides again then (Codex #45269).
+  if (!inSight(feed.frame) || !publishedNow(feed.conversationId)) return void feed.told.delete(name);
   if (!said) feed.held.delete(name);
   feed.frame.contentWindow?.postMessage({ type: "agent-hub:data", name, ...(said ?? { error: `${name} could not be loaded.` }) }, "*");
 }
