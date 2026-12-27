@@ -125,9 +125,13 @@ browserTest("on a phone, one file's Share says in words that it fetches and want
     expect(await shownText(ready)).toBe("Ready — tap Share again");
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 700 });
-      const [button, card] = [(await ready.boundingBox())!, (await message.locator(".msg-file").boundingBox())!];
-      expect(button.height).toBeGreaterThanOrEqual(32);
-      expect(button.x >= card.x && button.x + button.width <= card.x + card.width && button.y + button.height <= card.y + card.height).toBe(true);
+      // Both at one moment: the list may scroll between two questions (Codex #46120).
+      const { height, inside } = await ready.evaluate((b) => {
+        const [button, card] = [b.getBoundingClientRect(), b.closest(".msg-file")!.getBoundingClientRect()];
+        return { height: button.height, inside: button.left >= card.left && button.right <= card.right && button.bottom <= card.bottom };
+      });
+      expect(height).toBeGreaterThanOrEqual(32);
+      expect(inside).toBe(true);
       if (process.env.SHOTS) await message.screenshot({ path: `${process.env.SHOTS}/share-ready-${width}.png` });
     }
     await ready.tap();
@@ -138,6 +142,59 @@ browserTest("on a phone, one file's Share says in words that it fetches and want
     await page.context().close();
   }
 });
+
+browserTest("on a phone, sharing a second file drops the first one's late answer and failure, and a file in two messages is fetched once", async () => {
+  const page = await open("sheet", true);
+  const alerts: string[] = [];
+  page.on("dialog", (dialog) => {
+    alerts.push(dialog.message());
+    void dialog.dismiss();
+  });
+  try {
+    const films = page.locator("li.msg", { hasText: "the demo films" }).first();
+    const share = (name: string, message = films) => message.getByRole("button", { name: `Share ${name} with another app` });
+    const words = (what: string, message = films) => message.getByRole("button", { name: what });
+    for (const late of ["answer", "failure"]) {
+      const { promise: released, resolve: release } = Promise.withResolvers<void>();
+      const { promise: over, resolve: done } = Promise.withResolvers<void>();
+      await page.route(new RegExp(`/api/files/${ids[0]}`), async (route) => {
+        await released;
+        if (late === "answer") await route.continue();
+        else await route.fulfill({ status: 500 });
+        done();
+      });
+      const before = (await shares(page)).length;
+      await share("demo 1.mp4").tap();
+      await words("Getting the file…").waitFor({ timeout: 10_000 });
+      await share("demo 2.mp4").tap();
+      await words("Ready — tap Share again").waitFor({ timeout: 10_000 });
+      // The first one's button is as it was, not left at Getting the file….
+      await share("demo 1.mp4").waitFor({ timeout: 10_000 });
+      release();
+      await over;
+      await page.waitForTimeout(400);
+      expect((await shares(page)).slice(before).map((c) => c.files.map((f) => f.name))).toEqual([["demo 2.mp4"]]);
+      expect(alerts).toEqual([]);
+      await words("Ready — tap Share again").tap();
+      await share("demo 2.mp4").waitFor({ timeout: 10_000 });
+      expect((await shares(page)).at(-1)).toMatchObject({ onTap: true, files: [{ name: "demo 2.mp4" }] });
+      await page.unrouteAll({ behavior: "wait" });
+    }
+    await post(hub, "/api/messages", "maya", { from: "maya", to: "#general", text: "the same film once more", fileIds: [ids[0]] });
+    const again = page.locator("li.msg", { hasText: "the same film once more" }).first();
+    let fetched = 0;
+    page.on("request", (request) => void (request.url().includes(`/api/files/${ids[0]}`) && request.resourceType() === "fetch" && fetched++));
+    await share("demo 1.mp4", again).tap();
+    await words("Ready — tap Share again", again).waitFor({ timeout: 10_000 });
+    await words("Ready — tap Share again").tap();
+    await share("demo 1.mp4", again).waitFor({ timeout: 10_000 });
+    await share("demo 1.mp4").waitFor({ timeout: 10_000 });
+    expect((await shares(page)).at(-1)).toMatchObject({ onTap: true, files: [{ name: "demo 1.mp4" }] });
+    expect(fetched).toBe(1);
+  } finally {
+    await page.context().close();
+  }
+}, 60_000);
 
 browserTest("on a phone, Share all files fetches every file on the first tap and shares them all at once on the second", async () => {
   const page = await open("sheet", true);
