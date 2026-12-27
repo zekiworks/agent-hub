@@ -1304,12 +1304,23 @@ picture's upper corner.
 - **Through the Hub:** pictures have a connection of their own (`/ws/call-video`, at the website's own address), open
   only while a camera is on. A reverse proxy must pass it on as it does `/ws/call`. Nothing is recorded, stored or
   logged, and agents get no pictures.
-- **Size:** at most 320 pixels wide or high, up to 8 a second, about 4 to 12 kB each: up to about 100 kB/s up for one's own
-  camera, and as much down for each camera one sees. A call of 4 with 4 cameras brought the Hub about 0.4 MB/s in and
-  1.2 MB/s out, and next to no work beside the sound's. No picture is taken while nobody looks.
+- **Size,** in three steps, by the longer side: 320 pixels 8 times a second (up to 0.1 MB/s for each camera), 480 pixels
+  12 times (about 0.25 MB/s) and 640 pixels 15 times (about 0.6 MB/s). Everyone begins with the first. Each person gets
+  each camera in the step that fits how large it is drawn on their screen, as far as the lines carry it: a small picture in
+  a row stays small, one in the whole screen gets larger. No step is made while nobody gets it, and no picture while nobody
+  looks.
+- **What the lines carry** is measured on the small pictures, for each person up and down: 480 pixels from about 5 Mbit/s, 640
+  from about 10, one step every 2 seconds. When a line gets slower the next few pictures show it, and it goes back at once. One
+  person on a slow line gets the small pictures, and nobody else has less for it.
+- **At most:** 640 pixels in a call of up to 4 people with cameras, 480 with 5 or 6, 320 with more, and always 320 while a
+  screen is shared; 480 on phones and tablets, for their battery. With a background, as large as the device puts it in
+  8 times a second, and on phones 320. The Hub passes on no more than 1 MB/s of one camera and 4 MB/s of all cameras of a
+  call together. It sends out up to 7 MB/s for a call of 4 whose cameras are all seen large.
+- A page still open from before an update has the pictures of the first step.
 - **The sound goes first:** a page gets the next pictures once it has drawn the last ones, so a slow connection has fewer
   pictures rather than late sound. On a line of 1 Mbit/s, 3 cameras came at 2 to 3 pictures a second each, and the sound
-  up to 0.1 s later than without them.
+  up to 0.1 s later than without them. The larger steps come only where one picture holds the sound up by 0.04 s at most.
+  Should a quick line suddenly be 20 times slower, those on their way hold the sound up once, by about 0.6 s.
 - Without permission or without a camera the call says so and goes on.
 
 ### Sharing a screen
@@ -1323,8 +1334,8 @@ can open the feed full screen to read it.
 - **Beside the camera:** each has its own button, and starting or stopping one leaves the other as it is. Several people can
   share at once.
 - **Both go on** while the person works in another window or tab, the screen until the button, the browser's own **Stop
-  sharing**, hanging up or **Move here**. When the sharing ends while the page is still in the background, the camera goes off until the
-  page is in front, as without a screen. With a background chosen the others get only pictures it is in, there too: should it
+  sharing**, hanging up or **Move here**. When the sharing ends while the page is still in the background, the camera goes off
+  until the page is in front, as without a screen. With a background chosen the others get only pictures it is in, there too: should it
   fall behind, the camera's place is empty meanwhile. From a hidden tab Chrome gives about one picture of the camera a
   second (measured for 6 minutes, with a blur), and as many of the screen as ever.
 - **The person sees** "zarife sees your screen" in the feed instead of the picture; with only agents in the call, that they

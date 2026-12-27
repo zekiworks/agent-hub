@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, expect } from "bun:test";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { browserTest, chromePath } from "../support/browser";
-import { CAMERA_PICTURE } from "../../packages/server/src/call-video";
+import { SCREEN_PIECE } from "../../packages/server/src/call-video";
 import { post, startHub, type TestHub } from "../support/hub";
 
 const PEOPLE = ["can", "umit", "zarife", "cem", "eda"];
@@ -66,7 +66,7 @@ async function open(person: string, { phone = 0, refused = "" } = {}): Promise<S
     ...(phone ? { userAgent: "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36" } : {}),
   });
   await context.addInitScript(
-    ([session, me, refused, CAMERA_PICTURE]) => {
+    ([session, me, refused, SCREEN_PIECE]) => {
       if (window !== window.top) return;
       localStorage.setItem("agent-bus.session", session!);
       localStorage.setItem("agent-bus.profile", me!);
@@ -125,14 +125,17 @@ async function open(person: string, { phone = 0, refused = "" } = {}): Promise<S
           this.addEventListener("message", ({ data }) => {
             const frame = typeof data === "string" ? JSON.parse(data) : {};
             if (frame.type === "more") w.ahead.pieces--;
-            if (frame.type === "next") w.ahead[frame.of === "screen" ? "pieces" : "camera"] = 0;
+            if (frame.type !== "next") return;
+            if (frame.of === "screen") w.ahead.pieces = 0;
+            // Asked again after a small one, all sent before it are there; a larger one may be one of two.
+            else w.ahead.camera = frame.side === 320 ? 0 : Math.max(0, w.ahead.camera - 1);
           });
         }
       };
       const send = WebSocket.prototype.send;
       WebSocket.prototype.send = function (data) {
         if (this.url.endsWith("/ws/call-video") && w.dead) return;
-        if (w.breakOff && data === '{"type":"got"}' && this.url.endsWith("/ws/call-video")) {
+        if (w.breakOff && typeof data === "string" && data.startsWith('{"type":"got"') && this.url.endsWith("/ws/call-video")) {
           w.breakOff = false;
           return this.close();
         }
@@ -142,18 +145,18 @@ async function open(person: string, { phone = 0, refused = "" } = {}): Promise<S
         }
         if (data instanceof Blob) {
           const shown = taken;
-          w.ahead[kinds.get(data) === CAMERA_PICTURE ? "camera" : "pieces"]++;
+          w.ahead[kinds.get(data) === SCREEN_PIECE ? "pieces" : "camera"]++;
           w.ahead.most = Math.max(w.ahead.most, w.ahead.pieces + w.ahead.camera);
           void data.arrayBuffer().then((all) => {
             const view = new DataView(all);
-            if (view.getUint8(0) !== CAMERA_PICTURE) return void w.pieces++;
+            if (view.getUint8(0) === SCREEN_PIECE) return void w.pieces++;
             w.sent.push({ says: Array.from({ length: view.getUint8(1) }, (_, i) => view.getUint32(2 + i * 4, true)), shown });
           });
         }
         send.call(this, data);
       };
     },
-    [hub.session(person)!, person, refused, CAMERA_PICTURE] as const,
+    [hub.session(person)!, person, refused, SCREEN_PIECE] as const,
   );
   const page = await context.newPage();
   const errors: string[] = [];
@@ -316,6 +319,8 @@ cameraTest("a computer shares its screen beside its camera, which stays as it wa
     await shot(who, "camscreen-full");
     await button(who, "Leave full screen").click();
   }
+  // From here on only what is sent beside a screen counts.
+  await watched(can!, (w) => (w.ahead.most = 0));
   // Whoever shares has a line that says who sees it, not a black box (Ümit #42972), and their own camera.
   await feed(can!).getByText("umit and zarife see your screen").waitFor({ timeout: 5000 });
   await picture(can!, "You").waitFor({ timeout: 5000 });
@@ -382,6 +387,22 @@ cameraTest("a computer shares its screen beside its camera, which stays as it wa
   await button(can!, "Hang up").click();
   await until(async () => (await open(can!)) + (await live(can!)) === 0, "the end of both");
 }, 90_000);
+
+cameraTest("a camera drawn large comes in larger pictures, and one drawn small does not, at the same time and when that changes", [["can"], ["umit"], ["zarife", { phone: 390 }]], async (can, umit, zarife) => {
+  await call(can!, umit!, zarife!);
+  await button(can!, "Camera on").click();
+  const side = (who: Someone) => picture(who, "can").locator("> canvas").evaluate((c: HTMLCanvasElement) => Math.max(c.width, c.height));
+  for (const who of [umit!, zarife!]) await picture(who, "can").waitFor({ timeout: 5000 });
+  expect(await side(umit!)).toBeLessThanOrEqual(480);
+  await button(umit!, "Full screen").click();
+  await until(async () => (await side(umit!)) === 640, "the large ones in the whole screen", 20_000);
+  await shot(umit!, "sharpcam-large");
+  // The phone's place for it is 366 px wide.
+  expect(await side(zarife!)).toBe(320);
+  await button(umit!, "Leave full screen").click();
+  await umit!.page.setViewportSize({ width: 1280, height: 500 });
+  await until(async () => (await side(umit!)) === 320, "the small ones in a low window", 5000);
+}, 60_000);
 
 cameraTest("a screen's picture broken off in the middle comes whole on the next connection; sharing that cannot start says so and the camera stays on", [["can"], ["umit"], ["zarife"]], async (can, umit, zarife) => {
   await call(can!, umit!, zarife!);

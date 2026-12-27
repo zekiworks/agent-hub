@@ -1,12 +1,27 @@
 // Pictures of the cameras and shared screens in a call, the same code on the Hub (calls.ts) and in the page (ui/cameras.ts): JPEGs, each
 // whole by itself, so any may be left out, and every browser writes and reads them.
 
-/** A picture's longer side at most, how often one is taken, and its JPEG quality: about 10 kB each. */
-export const PICTURE_SIDE = 320;
-export const PICTURE_MS = 125;
+/**
+ * The first byte of whatever a page sends here, which may show both at once (Ümit #43556): a picture of its camera, whole,
+ * the larger ones each with a byte of their own; or a piece of its screen's. Anything else is taken for none.
+ */
+export const CAMERA_PICTURE = 0xc0;
+export const SCREEN_PIECE = 0xc1;
+
+/**
+ * A camera's pictures, from the smallest: the longer side at most, how often one is taken, and the most bytes, many times
+ * the usual 10, 20 and 35 kB, for one full of detail. The first is for every line and every page; the others for whoever
+ * sees them that large on a line that carries them (call-line.ts), each made only while someone does.
+ */
+export const STEPS = [
+  { side: 320, ms: 125, most: 60_000, kind: CAMERA_PICTURE },
+  { side: 480, ms: 83, most: 110_000, kind: 0xc2 },
+  { side: 640, ms: 66, most: 160_000, kind: 0xc3 },
+] as const;
 export const PICTURE_QUALITY = 0.6;
-/** The largest picture taken: many times the usual, for one full of detail. */
-export const MAX_PICTURE_BYTES = 60_000;
+
+/** The step with this `side`; the smallest for anything else. */
+export const stepOf = (side: unknown): number => Math.max(0, STEPS.findIndex((step) => step.side === side));
 
 /** The same of a shared screen (Ümit #41583): large enough to read, so fewer, and only of what has changed. */
 export const SCREEN_SIDE = 1600;
@@ -23,13 +38,9 @@ export const PIECES_AHEAD = 2;
 export const PIECE_BIT = 0x80000000;
 
 /**
- * The first byte of whatever a page sends here, which may show both at once (Ümit #43556): a picture of its camera, whole,
- * or a piece of its screen's. Anything else is taken for neither.
+ * A page names this when it signs in here: raised when what follows changes, so that a page still open from before is told.
+ * Not for the larger steps: a page that says nothing of them gets, and is asked for, the first.
  */
-export const CAMERA_PICTURE = 0xc0;
-export const SCREEN_PIECE = 0xc1;
-
-/** A page names this when it signs in here: raised when what follows changes, so that a page still open from before is told. */
 export const PICTURES = 2;
 
 /** The most pictureHeader takes. */
@@ -44,10 +55,10 @@ export function pictureHeader(shown: readonly number[]): Uint8Array<ArrayBuffer>
   return header;
 }
 
-/** A page's picture: whom it had shown, and where the JPEG begins; undefined for anything but a small JPEG after its header. */
-export function readPicture(raw: Uint8Array, screen = false): { shown: number[]; at: number } | undefined {
+/** A page's picture: whom it had shown, and where the JPEG begins; undefined for anything but a JPEG within these bounds after its header. */
+export function readPicture(raw: Uint8Array, { side, most }: { side: number; most: number }): { shown: number[]; at: number } | undefined {
   const at = 1 + (raw[0] ?? 0) * 4;
-  if (raw.byteLength > at + (screen ? MAX_SCREEN_BYTES : MAX_PICTURE_BYTES) || !smallJpeg(raw.subarray(at), screen ? SCREEN_SIDE : PICTURE_SIDE)) return undefined;
+  if (raw.byteLength > at + most || !smallJpeg(raw.subarray(at), side)) return undefined;
   const view = new DataView(raw.buffer, raw.byteOffset);
   return { shown: Array.from({ length: raw[0]! }, (_, i) => view.getUint32(1 + i * 4, true)), at };
 }

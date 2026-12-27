@@ -318,6 +318,71 @@ browserTest("sharing a screen beside a camera with a backdrop shows both, both m
   }
 }, 90_000);
 
+browserTest("larger pictures too have the backdrop in, also the small ones made of them for somebody else", async () => {
+  const [can, umit, cem] = [await open("can"), await open("umit"), await open("cem", true)];
+  const { page } = can;
+  try {
+    // A camera that is all red, and a backdrop at once, of green grain (a plain picture is too small to tell a line's pace by):
+    // on a busy computer the real one stays at small pictures.
+    await page.evaluate(() => {
+      localStorage.setItem("agent-bus.backdrop", "blur");
+      const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = async (c) => {
+        if (!c?.video) return real(c);
+        const canvas = Object.assign(document.createElement("canvas"), { width: 640, height: 480 });
+        const pen = canvas.getContext("2d")!;
+        setInterval(() => ((pen.fillStyle = "#f00"), pen.fillRect(0, 0, 640, 480)), 30);
+        return canvas.captureStream(30);
+      };
+      const grain = new Map<number, Uint8ClampedArray>();
+      const grainOf = (size: number): Uint8ClampedArray => {
+        if (!grain.has(size)) grain.set(size, new Uint8ClampedArray(Uint32Array.from({ length: size }, () => 0xff000000 | ((100 + Math.random() * 100) << 8)).buffer));
+        return grain.get(size)!.slice();
+      };
+      window.Worker = class {
+        onmessage?: (event: { data: unknown }) => void;
+        postMessage({ picture: { width, height } }: { picture: { width: number; height: number } }): void {
+          const data = grainOf(width * height);
+          setTimeout(() => this.onmessage?.({ data: { others: { width, height, data } } }), 5);
+        }
+        terminate(): void {}
+      } as never;
+    });
+    for (const who of [umit, cem]) {
+      await who.page.evaluate(() => {
+        const drawn: { side: number; red: number }[] = [];
+        Object.assign(window, { drawn });
+        const draw = CanvasRenderingContext2D.prototype.drawImage;
+        CanvasRenderingContext2D.prototype.drawImage = function (...how: unknown[]) {
+          (draw as (...how: unknown[]) => void).apply(this, how);
+          if (!this.canvas.closest(".call-picture")) return;
+          const [red, green] = this.getImageData(20, 20, 1, 1).data as unknown as [number, number];
+          drawn.push({ side: this.canvas.width, red: red - green });
+        };
+      });
+    }
+    const drawnBy = (who: Page) => who.evaluate(() => (window as unknown as { drawn: { side: number; red: number }[] }).drawn);
+    await button(page, "Call umit").click({ timeout: 10_000 });
+    await button(umit.page, "Join").click({ timeout: 10_000 });
+    await button(page, "Bring cem into the call").click({ timeout: 10_000 });
+    await button(cem.page, "Join").tap({ timeout: 10_000 });
+    await button(page, "Camera on").click({ timeout: 10_000 });
+    await umit.page.locator(".call-picture:not(.blank)", { hasText: "can" }).waitFor({ timeout: 10_000 });
+    await button(umit.page, "Full screen").click();
+    for (const by = Date.now() + 20_000; !(await drawnBy(umit.page)).some(({ side }) => side === 640); await Bun.sleep(100)) if (Date.now() > by) throw new Error("no large picture came");
+    await Bun.sleep(1000);
+    for (const who of [umit, cem]) {
+      const drawn = await drawnBy(who.page);
+      expect(drawn.length).toBeGreaterThan(10);
+      expect(drawn.filter(({ red }) => red > 0)).toEqual([]);
+    }
+    expect((await drawnBy(cem.page)).at(-1)!.side).toBe(320);
+    expect([...can.errors, ...umit.errors, ...cem.errors]).toEqual([]);
+  } finally {
+    for (const who of [can, umit, cem]) await who.context.close();
+  }
+}, 90_000);
+
 browserTest("what stands behind me is chosen in Settings before a call, and during one there and beside the camera button, one choice (Ümit #43624)", async () => {
   const [cem, eda] = [await open("cem", true), await open("eda")];
   const { page } = eda;

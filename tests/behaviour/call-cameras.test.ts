@@ -2,7 +2,7 @@
 // everyone's may be on, both of one person too, that what is off leaves nothing behind, and that a page that is behind gets fewer pictures and all the sound.
 import { afterEach, expect, test } from "bun:test";
 import type { CallState, PictureSource } from "@agent-bus/protocol";
-import { CAMERA_PICTURE, MAX_PICTURE_BYTES, PIECE_BIT, PIECE_BYTES, SCREEN_PIECE, pictureHeader } from "../../packages/server/src/call-video";
+import { CAMERA_PICTURE, STEPS, PIECE_BIT, PIECE_BYTES, SCREEN_PIECE, pictureHeader } from "../../packages/server/src/call-video";
 import { post, startHub, type TestHub } from "../support/hub";
 
 const PEOPLE = ["can", "umit", "zarife", "cem", "eda", "fatma"];
@@ -25,6 +25,9 @@ function jpeg(mark: number, { width = 320, height = 240, bytes = 500 } = {}): Ui
 /** The same of a screen. */
 const large = (mark: number, bytes = 30_000): Uint8Array<ArrayBuffer> => jpeg(mark, { width: 1600, height: 900, bytes });
 
+/** A camera's picture of this `side`, with the bytes one usually has. */
+const usual = (side: number): Uint8Array<ArrayBuffer> => jpeg(1, { width: side, height: (side * 3) / 4, bytes: { 320: 10_000, 480: 19_000, 640: 30_000 }[side]! });
+
 /** One open page of `person`, which carries their sound and may show and see cameras. */
 class Page {
   state: CallState = { rings: [] };
@@ -46,6 +49,20 @@ class Page {
   closed?: number;
   sound?: WebSocket;
   video?: WebSocket;
+  /** As a page that knows of larger pictures does, it says how large it draws the cameras, what it can make and when things come. */
+  larger = false;
+  /** How long its line takes for a byte down (ms), as the times it says let see. */
+  slow = 0;
+  /** The longer side of each camera's picture that came, and how many bytes did. */
+  sides: number[] = [];
+  bytes = 0;
+  /** The sides the Hub asked my camera for, and whether it asked for the clock. */
+  askedSides: number[] = [];
+  clocks = 0;
+  /** My camera makes a picture as soon as one is asked for, at the pace of its step. */
+  films = false;
+  private came = 0;
+  private cameAt = 0;
   /** It is from before an update, and names no version of pictures. */
   old = false;
   notices: string[] = [];
@@ -108,27 +125,53 @@ class Page {
     ws.onmessage = (event) => {
       if (typeof event.data === "string") {
         const frame = JSON.parse(event.data);
-        if (frame.type === "more") this.more++;
+        if (frame.type === "clock") {
+          this.clocks++;
+          if (this.larger) this.say({ type: "clock", at: performance.now() });
+        } else if (frame.type === "more") this.more++;
         else if (frame.of === "screen") this.askedScreen++;
-        else this.asked++;
+        else {
+          this.asked++;
+          this.askedSides.push(frame.side);
+          const step = STEPS.find(({ side }) => side === frame.side)!;
+          if (this.films) setTimeout(() => this.larger ? this.stepPicture(step.side) : this.picture(1, usual(step.side)), step.ms);
+        }
         return;
       }
       const data = new DataView(event.data as ArrayBuffer);
       const id = data.getUint32(0, true);
-      if (id < PIECE_BIT) this.seen.push({ camera: id, mark: data.getUint8(4 + 30) });
-      else {
+      this.came++;
+      this.cameAt = Math.max(this.cameAt, performance.now()) + data.byteLength * this.slow;
+      if (id < PIECE_BIT) {
+        this.seen.push({ camera: id, mark: data.getUint8(4 + 30) });
+        this.sides.push(Math.max(data.getUint16(4 + 13), data.getUint16(4 + 15)));
+        this.bytes += data.byteLength;
+      } else {
         // A piece of a screen's picture: its mark is in the first, and it is seen with the last.
         this.pieces.push(new Uint8Array(event.data as ArrayBuffer, 8));
         if (data.getUint32(4, true) === 0) this.seen.push({ camera: id - PIECE_BIT, mark: this.pieces[0]![30]!, bytes: this.pieces.splice(0).reduce((n, p) => n + p.length, 0) });
       }
-      if (this.draws) this.say({ type: "got" });
+      if (this.draws) this.say(this.larger ? { type: "got", n: this.came, at: this.cameAt } : { type: "got" });
     };
     ws.onclose = (event) => {
       if (this.video === ws) this.closed = event.code;
     };
     await new Promise<void>((resolve) => (ws.onopen = () => resolve()));
     ws.send(JSON.stringify({ type: "auth", session, ticket, ...(this.old ? {} : { pictures: 2 }) }));
+    this.came = this.cameAt = 0;
     return ws;
+  }
+  /** It draws every camera of the others `side` wide. */
+  wants(side: number): void {
+    const cameras = (this.state.call?.people ?? []).filter((p) => p.id !== this.person && p.camera !== undefined);
+    this.say({ type: "wants", sides: Object.fromEntries(cameras.map((p) => [p.camera, side])) });
+  }
+  /** A picture of my camera of the step with this `side`. */
+  stepPicture(side: number, file = usual(side), shown = this.entries): void {
+    if (this.video?.readyState !== WebSocket.OPEN) return;
+    const { kind } = STEPS.find((step) => step.side === side)!;
+    this.say({ type: "sending", at: performance.now() });
+    this.video.send(new Blob([Uint8Array.of(kind), pictureHeader(shown), file]));
   }
   say(frame: unknown): void {
     if (this.video?.readyState === WebSocket.OPEN) this.video.send(JSON.stringify(frame));
@@ -306,7 +349,7 @@ test("a camera and a screen of one person go on beside each other: each viewer g
   // Each has its own limit: a camera's picture as large as a screen's goes to nobody, and its place is not the screen's.
   await Bun.sleep(300);
   can.picture(5, large(5));
-  can.picture(6, jpeg(6, { bytes: MAX_PICTURE_BYTES + 1 }));
+  can.picture(6, jpeg(6, { bytes: STEPS[0].most + 1 }));
   can.screenPicture(7, large(7, 100_000));
   await until(() => umit.marks.includes(7), "a large one of the screen");
   // Neither the camera's nor the screen's, as an older page would send it: nothing, and all goes on.
@@ -580,7 +623,7 @@ test("a page that is behind gets only the newest picture of each camera, and all
   zarife.draws = false;
   await zarife.look();
   await until(() => zarife.camera("umit") !== undefined, "both cameras");
-  const big = (mark: number) => jpeg(mark, { bytes: MAX_PICTURE_BYTES });
+  const big = (mark: number) => jpeg(mark, { bytes: STEPS[0].most });
   const [sounds, from] = [zarife.sounds, performance.now()];
   for (const n of [1, 2, 3, 4, 5]) {
     can.picture(n, big(n));
@@ -612,7 +655,7 @@ test("what is not a small picture, and what comes faster than a camera takes the
   for (const file of [
     png,
     new Uint8Array(0),
-    jpeg(2, { bytes: MAX_PICTURE_BYTES + 1 }),
+    jpeg(2, { bytes: STEPS[0].most + 1 }),
     // A few bytes that say they are a huge picture.
     jpeg(3, { width: 60_000, height: 60_000 }),
     jpeg(4, { width: 321 }),
@@ -739,3 +782,154 @@ test("a page still open from before an update is told to reload, and the others 
   await Bun.sleep(200);
   expect([can.notices.filter((n) => n.includes("reload")), can.closed, umit.closed]).toEqual([[], undefined, undefined]);
 }, 20_000);
+
+/** `page` knows of larger pictures, sees cameras `side` wide, and films as large as it is asked to. */
+async function sharp(page: Page, side: number, slow = 0): Promise<void> {
+  Object.assign(page, { larger: true, films: true, slow });
+  await page.film();
+  page.say({ type: "gives", side: 640 });
+  page.wants(side);
+}
+const lately = async (page: Page, ms = 800): Promise<number[]> => {
+  page.sides = [];
+  await Bun.sleep(ms);
+  return [...new Set(page.sides)].sort((a, b) => a - b);
+};
+
+test("each viewer gets a camera as large as they see it and their line carries: one on a slow line, or with an older page, has the small ones and nobody else has less for it", async () => {
+  hub = startHub({ humans: PEOPLE });
+  const [can, umit, zarife, cem] = (await inCall("can", "umit", "zarife", "cem")) as [Page, Page, Page, Page];
+  await sharp(can, 320);
+  await umit.look();
+  await zarife.look();
+  await cem.look();
+  await until(() => [umit, zarife, cem].every((p) => p.camera("can") !== undefined), "his camera");
+  // Umit has a good line, Zarife one of 1 Mbit/s; Cem's page is from before.
+  Object.assign(umit, { larger: true });
+  Object.assign(zarife, { larger: true, slow: 0.008 });
+  umit.wants(640);
+  zarife.wants(640);
+  await until(() => umit.sides.includes(640), "the large ones at Umit's", 10_000);
+  // First what the small ones say of the line, then a step at a time.
+  expect([umit.sides[0], [...new Set(umit.sides)]]).toEqual([320, [320, 480, 640]]);
+  expect(await lately(umit)).toEqual([640]);
+  zarife.seen = [];
+  expect([await lately(zarife), await lately(cem)]).toEqual([[320], [320]]);
+  expect(zarife.seen.length).toBeGreaterThan(4);
+  expect(cem.clocks).toBe(0);
+
+  // Seen small, and large again: at once, as the line was good all the time.
+  umit.wants(320);
+  await Bun.sleep(150);
+  expect(await lately(umit)).toEqual([320]);
+  expect(can.askedSides.slice(-5)).toEqual([320, 320, 320, 320, 320]);
+  umit.wants(640);
+  await Bun.sleep(150);
+  expect(await lately(umit)).toEqual([640]);
+
+  // Beside a shared screen all are small, and large again after it.
+  await can.share();
+  await Bun.sleep(150);
+  expect(await lately(umit)).toEqual([320]);
+  can.turn("screen", false);
+  await until(() => umit.screen("can") === undefined, "the screen's end");
+  await Bun.sleep(300);
+  expect(await lately(umit)).toEqual([640]);
+
+  // His line gets slow: the next few say so, and from then on they are small.
+  umit.slow = 0.008;
+  umit.sides = [];
+  await until(() => umit.sides.includes(320), "the small ones", 1500);
+  expect(umit.sides.filter((side) => side > 320).length).toBeLessThan(7);
+  expect(await lately(umit, 3000)).toEqual([320]);
+}, 40_000);
+
+test("a page that sends slowly, or says it can make only small pictures, is asked for no larger ones", async () => {
+  hub = startHub({ humans: PEOPLE });
+  const [can, umit] = (await inCall("can", "umit")) as [Page, Page];
+  await sharp(umit, 640);
+  await can.film();
+  Object.assign(can, { larger: true });
+  can.say({ type: "gives", side: 640 });
+  umit.wants(640);
+  // As on a line of 1 Mbit/s: a small frame is there at once, the picture right after it 80 ms later.
+  const slowly = setInterval(() => {
+    can.say({ type: "sending", at: performance.now() });
+    setTimeout(() => can.picture(1, usual(320)), 80);
+  }, 150);
+  try {
+    await Bun.sleep(5000);
+    expect([...new Set(can.askedSides)]).toEqual([320]);
+  } finally {
+    clearInterval(slowly);
+  }
+  // Umit's page can make them, until a backdrop takes too long.
+  can.wants(640);
+  await until(() => umit.askedSides.includes(640), "the large ones", 10_000);
+  umit.say({ type: "gives", side: 320 });
+  await Bun.sleep(150);
+  umit.askedSides = [];
+  expect(await lately(can)).toEqual([320]);
+  expect([...new Set(umit.askedSides)]).toEqual([320]);
+}, 40_000);
+
+test("a larger picture goes to nobody unless it was asked for and is within its step's bounds", async () => {
+  hub = startHub({ humans: PEOPLE });
+  const [can, umit] = (await inCall("can", "umit")) as [Page, Page];
+  await can.film();
+  Object.assign(can, { larger: true });
+  can.say({ type: "gives", side: 640 });
+  Object.assign(umit, { larger: true });
+  await umit.look();
+  await until(() => umit.camera("can") !== undefined, "his camera");
+  umit.wants(640);
+  can.stepPicture(640);
+  can.stepPicture(480);
+  await Bun.sleep(150);
+  expect(umit.sides).toEqual([]);
+  const film = setInterval(() => can.stepPicture(320), 125);
+  await until(() => can.askedSides.includes(480), "480", 10_000);
+  umit.sides = [];
+  // Asked for 480: not one that is larger than it says, in pixels or bytes; then a right one.
+  can.stepPicture(480, usual(640));
+  can.stepPicture(480, jpeg(1, { width: 480, height: 360, bytes: STEPS[1].most + 1 }));
+  await Bun.sleep(100);
+  clearInterval(film);
+  expect(umit.sides).not.toContain(640);
+  expect(umit.sides).not.toContain(480);
+  await until(() => can.askedSides.filter((side) => side === 480).length > 3, "the next one's turn");
+  can.stepPicture(480);
+  await until(() => umit.sides.includes(480), "a right one");
+}, 30_000);
+
+test("the more cameras are on, the smaller they are at most, and the less one page can send the others", async () => {
+  const seven = [...PEOPLE, "gul"];
+  hub = startHub({ humans: seven });
+  const all = await inCall(...seven);
+  const [can, ...others] = all as [Page, ...Page[]];
+  for (const page of all) await sharp(page, 640);
+  for (const page of all) await until(() => seven.every((id) => page.camera(id) !== undefined), "seven cameras");
+  for (const page of all) page.wants(640);
+  await Bun.sleep(5000);
+  for (const page of all) expect(await lately(page, 300)).toEqual([320]);
+  // Five of them: the next step, not the last.
+  await others[4]!.hangUp();
+  await others[5]!.hangUp();
+  await until(() => others[0]!.sides.includes(480), "the next step", 10_000);
+  await Bun.sleep(3000);
+  expect(await lately(others[0]!)).toEqual([480]);
+
+  // One sends as much as a small picture may have, as often as it may: only part of it is passed on, and the others' go on.
+  can.films = false;
+  await Bun.sleep(300);
+  const id = others[0]!.camera("can")!;
+  others[0]!.seen = [];
+  const from = performance.now();
+  const flood = setInterval(() => can.picture(9, jpeg(9, { bytes: STEPS[0].most })), 40);
+  await Bun.sleep(4000);
+  clearInterval(flood);
+  const [mine, rest] = [others[0]!.seen.filter((s) => s.camera === id).length, others[0]!.seen.filter((s) => s.camera !== id).length];
+  // 0.8 MB a second with five cameras, and half a second of it at once.
+  expect(mine * STEPS[0].most).toBeLessThan((performance.now() - from + 600) * 800);
+  expect(rest).toBeGreaterThan(3 * 4 * 6);
+}, 60_000);
