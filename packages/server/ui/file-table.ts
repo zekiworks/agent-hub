@@ -25,20 +25,22 @@ export function downloadNote(text: string, download: HTMLAnchorElement): HTMLEle
   return note;
 }
 
-/** `view` and, behind the `toggle` in the file's ⋯, its source `text`. */
-export function withSource(view: HTMLElement, text: string, toggle: HTMLButtonElement, what: "page" | "table"): HTMLElement[] {
+/** `view` and, behind the `toggle` in the file's ⋯, its source `text`; `toggled` hears which of the two is shown from now on. */
+export function withSource(view: HTMLElement, text: string, toggle: HTMLButtonElement, what: "page" | "table", toggled?: (source: boolean) => void): HTMLElement[] {
   const source = h("pre", "doc-text", text);
   source.hidden = true;
   toggle.hidden = false;
   const name = (): void => {
     toggle.title = source.hidden ? `Show the ${what}'s source text` : `Show the ${what} again`;
     toggle.setAttribute("aria-label", toggle.title);
+    toggle.dataset.label = source.hidden ? "Show the source" : `Show the ${what}`;
   };
   name();
   toggle.addEventListener("click", () => {
     source.hidden = !source.hidden;
     view.hidden = !source.hidden;
     name();
+    toggled?.(!source.hidden);
   });
   return [view, source];
 }

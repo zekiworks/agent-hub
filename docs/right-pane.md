@@ -122,6 +122,27 @@ text and the box says so. The notice after it has the file itself for other apps
 phone (Ümit #39400). A video in a message also has Save beside Copy on a computer.
 On a text or Markdown file, you can press **Copy the text** while the file is loading. If your browser needs a
 second tap, the button changes to **Copy now** when the text is ready.
+
+**An HTML file as a picture** (Ümit #44944). While an HTML file is shown as the page it is, its copy button says **Copy as a
+picture**: a PNG of what the page shows now, with the tab chosen in it, the details opened and what was written in its boxes,
+from its top to its end, as wide as it is shown and at least twice as sharp. With **Source** shown it is **Copy the text**. In
+⋯, **Share as a picture** gives other apps the same PNG, named after the file; a browser that cannot share files has **Save as a
+picture**. A long page is less sharp, as an iPhone draws at most 16.7 million pixels at once; of a very long one the picture has
+the first part, which is said. Left out are pictures and fonts the page loads from elsewhere, the page's frames and videos, and
+what is inside a web component. A page whose looks come in a style sheet from elsewhere cannot be drawn. Then, and whenever a page
+gives no picture within five seconds, a notice says so and has the file itself to share or save.
+
+The Hub cannot look into the page's frame, which stays as strict as before (scripts only). So `packages/server/ui/page-picture.ts`
+puts a script of its own first into every page, which takes itself out of the document at once and hears one message,
+`{type: "agent-hub:picture"}` from the window around it, that the page's own scripts do not get. It draws a copy of the document
+with the page's own CSS as an SVG picture, which runs no scripts and loads nothing, and answers on the port that came with the
+message. The answer is a stranger's: one per request, in time, at most 48 MB and as many pixels as above, decoded as a picture and
+written anew before it goes anywhere.
+
+**The head of an opened file** is one row at every width (Ümit #44944, #45012): its name, its buttons, and ✕ at the right end.
+Where there is no room for all, the other buttons go into ⋯, which names each: Copy link first, then ↻, ↪, 🎤, ↩ and ▶. Copy
+always stays.
+
 Videos in Files and Published show a still of the video (a frame that is not blank) with ▷ over it. To draw it, your
 browser reads some of the video before you press ▷ (its start and a few frames, not the whole file: the Hub sends it at
 most 1 MB a request); the video itself loads only when you press ▷ (**Play video**) or jump to a timestamp in a comment.

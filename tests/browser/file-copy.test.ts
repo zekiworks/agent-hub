@@ -248,7 +248,8 @@ for (const width of [390, 320]) {
       // Opened, a text's tools are all in reach too, ⋯ and ✕ among them.
       await message.getByText("notes.md").click();
       const head = page.locator(".doc-head");
-      await head.getByRole("button", { name: "Read notes.md aloud" }).or(head.locator(".doc-copy + button")).first().waitFor({ timeout: 10_000 });
+      // The last to come: in the row, or in ⋯.
+      await head.locator(".msg-speak-btn").waitFor({ state: "attached", timeout: 10_000 });
       const cut = await head.evaluate((el) => {
         const right = el.getBoundingClientRect().right;
         return [...el.querySelectorAll<HTMLElement>("button")].filter((b) => b.checkVisibility() && b.getBoundingClientRect().right > right).map((b) => b.title);
@@ -268,11 +269,15 @@ browserTest("an opened text file has Copy the text and Copy of the file, each it
     const head = page.locator(".doc-head");
     await head.getByRole("button", { name: "Copy the text", exact: true }).click();
     await clipboardIs(page, "# Notes\n\nwords");
+    // In ⋯, where the row has no room for it (Ümit #45012).
+    const more = head.getByRole("button", { name: "More buttons for the file" });
+    await more.click();
     await head.getByRole("button", { name: "Copy link to notes.md", exact: true }).click();
     await clipboardIs(page, copiedLink(kinds.seq, notes));
     // Kept over a refresh with the file.
     await page.reload();
-    await page.locator(".doc-head").getByRole("button", { name: "Copy link to notes.md", exact: true }).waitFor({ timeout: 10_000 });
+    await more.click({ timeout: 10_000 });
+    await head.getByRole("button", { name: "Copy link to notes.md", exact: true }).waitFor({ timeout: 10_000 });
     expect(errors).toEqual([]);
   } finally {
     await context.close();
