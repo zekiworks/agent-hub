@@ -12,9 +12,9 @@
 - **An opened file's name, buttons and ✕ are always one row,** on a phone, in a narrow Workspace and in a zoomed window, with ✕
   at the right end. Buttons that find no room are in ⋯, where every one now says in words what it does.
 - **Cameras in a call are sharper and smoother** where your connection is good enough: up to twice as wide and high, and 15
-  pictures a second instead of 8, when a camera is shown large. On a slow connection they stay as they were, and one person's
-  slow connection does not change what the others see. They use more data: on a phone, where they grow less, up to 2.5 times as
-  much as before.
+  pictures a second instead of 8, when a camera is shown large. On a slow or unsteady connection they stay as they were, and
+  one person's slow connection does not make a computer's camera small for the others. They use more data: a phone's camera,
+  which grows less, about twice as much as before.
 - `agent-hub doctor` tells you on Linux when Codex's own background updates can take its agent off the Hub, and how to prevent it.
 - In a call, a camera that does not come on says what it waits for: your browser's question, your background, or the camera
   itself, and what you can do.

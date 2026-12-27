@@ -102,20 +102,20 @@ export type CallServerFrame = { type: "talking"; entries: number[] };
  * A screen's picture goes in pieces, two on their way at most: up, the next for each "more"; down, for each "got".
  *
  * A camera's pictures are of the `side` a "next" names (STEPS of call-video.ts; without it the smallest). A page may say with
- * "wants" how large it needs those of a camera, by its number, and with "gives" the largest it can make; until then, as a
+ * "wants" how large it needs those of a camera, by its number, and with "gives" the largest it can make, and whether only `one` size at a time; until then, as a
  * page from before does, it gets and gives the smallest. By the page's own clock, for what the line carries (call-line.ts):
  * `at` of "got", when the `n`th binary frame of this channel came; "sending", right before a picture of its camera; and "clock",
- * said back at once.
+ * said back at once with its `n`.
  */
 export type CallVideoClientFrame =
   | { type: "auth"; session: string; ticket: string; pictures: number }
   | { type: "showing"; of: PictureSource; on: boolean }
   | { type: "got"; n: number; at: number }
   | { type: "wants"; sides: Record<number, number> }
-  | { type: "gives"; side: number }
+  | { type: "gives"; side: number; one?: true }
   | { type: "sending"; at: number }
-  | { type: "clock"; at: number };
-export type CallVideoServerFrame = { type: "next"; of: PictureSource; side?: number } | { type: "more" } | { type: "clock" };
+  | { type: "clock"; n: number; at: number };
+export type CallVideoServerFrame = { type: "next"; of: PictureSource; side?: number } | { type: "more" } | { type: "clock"; n: number };
 
 /** Why the Hub closed a /ws/call: the page does not connect again with that ticket. */
 export const CALL_CLOSED = { refused: 4401, over: 4000, moved: 4001 } as const;

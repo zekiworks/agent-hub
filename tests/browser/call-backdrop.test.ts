@@ -318,36 +318,79 @@ browserTest("sharing a screen beside a camera with a backdrop shows both, both m
   }
 }, 90_000);
 
+/** `page` has a camera of 640 × 480, all red, and a backdrop of green grain that takes so many ms by the width of the picture. */
+const fakeDressing = (page: Page, takes: Record<number, number>): Promise<void> => page.evaluate((takes) => {
+  localStorage.setItem("agent-bus.backdrop", "blur");
+  const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+  navigator.mediaDevices.getUserMedia = async (c) => {
+    if (!c?.video) return real(c);
+    const canvas = Object.assign(document.createElement("canvas"), { width: 640, height: 480 });
+    const pen = canvas.getContext("2d")!;
+    setInterval(() => ((pen.fillStyle = "#f00"), pen.fillRect(0, 0, 640, 480)), 30);
+    return canvas.captureStream(30);
+  };
+  const grain = new Map<number, Uint8ClampedArray>();
+  for (const [width, height] of [[320, 240], [480, 360], [640, 480]] as const) {
+    grain.set(width, new Uint8ClampedArray(Uint32Array.from({ length: width * height }, () => 0xff000000 | ((100 + Math.random() * 100) << 8)).buffer));
+  }
+  const dressed: number[] = [];
+  const gives: number[] = [];
+  Object.assign(window, { dressed, gives });
+  const send = WebSocket.prototype.send;
+  WebSocket.prototype.send = function (data) {
+    if (typeof data === "string" && data.startsWith('{"type":"gives"')) gives.push(JSON.parse(data).side);
+    send.call(this, data);
+  };
+  window.Worker = class {
+    onmessage?: (event: { data: unknown }) => void;
+    postMessage({ picture: { width, height } }: { picture: { width: number; height: number } }): void {
+      dressed.push(width);
+      setTimeout(() => this.onmessage?.({ data: { others: { width, height, data: grain.get(width)!.slice() } } }), takes[width]!);
+    }
+    terminate(): void {}
+  } as never;
+}, takes);
+
+browserTest("a background too slow for the largest pictures goes on with the next smaller ones, and is not taken for quick by smaller ones than it was timed with (review of #115)", async () => {
+  const [can, umit] = [await open("can"), await open("umit")];
+  try {
+    await fakeDressing(can.page, { 320: 5, 480: 40, 640: 160 });
+    const said = () => can.page.evaluate(() => {
+      const { dressed, gives } = window as unknown as { dressed: number[]; gives: number[] };
+      return { dressed: [...dressed], gives: [...gives] };
+    });
+    await button(can.page, "Call umit").click({ timeout: 10_000 });
+    await button(umit.page, "Join").click({ timeout: 10_000 });
+    // Seen small: 480 may be tried, but not 640 before a picture of 480 was made.
+    await umit.page.setViewportSize({ width: 1280, height: 500 });
+    await button(can.page, "Camera on").click({ timeout: 10_000 });
+    await umit.page.locator(".call-picture:not(.blank)", { hasText: "can" }).waitFor({ timeout: 10_000 });
+    await Bun.sleep(6000);
+    const small = await said();
+    expect([[...new Set(small.dressed)], small.gives]).toEqual([[320], [320, 480]]);
+    // Seen large: 480, then 640, which is too slow, and 480 again, never less.
+    await umit.page.setViewportSize({ width: 1280, height: 900 });
+    await button(umit.page, "Full screen").click();
+    for (const by = Date.now() + 15_000; !(await said()).dressed.includes(640); await Bun.sleep(50)) if (Date.now() > by) throw new Error("640 was not tried");
+    await Bun.sleep(4000);
+    const large = await said();
+    expect(large.gives).toEqual([320, 480, 640, 480]);
+    expect([...new Set(large.dressed.slice(large.dressed.indexOf(640)))]).toEqual([640, 480]);
+    expect(large.dressed.at(-1)).toBe(480);
+    expect([...can.errors, ...umit.errors]).toEqual([]);
+  } finally {
+    await can.context.close();
+    await umit.context.close();
+  }
+}, 60_000);
+
 browserTest("larger pictures too have the backdrop in, also the small ones made of them for somebody else", async () => {
   const [can, umit, cem] = [await open("can"), await open("umit"), await open("cem", true)];
   const { page } = can;
   try {
     // A camera that is all red, and a backdrop at once, of green grain (a plain picture is too small to tell a line's pace by):
     // on a busy computer the real one stays at small pictures.
-    await page.evaluate(() => {
-      localStorage.setItem("agent-bus.backdrop", "blur");
-      const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-      navigator.mediaDevices.getUserMedia = async (c) => {
-        if (!c?.video) return real(c);
-        const canvas = Object.assign(document.createElement("canvas"), { width: 640, height: 480 });
-        const pen = canvas.getContext("2d")!;
-        setInterval(() => ((pen.fillStyle = "#f00"), pen.fillRect(0, 0, 640, 480)), 30);
-        return canvas.captureStream(30);
-      };
-      const grain = new Map<number, Uint8ClampedArray>();
-      const grainOf = (size: number): Uint8ClampedArray => {
-        if (!grain.has(size)) grain.set(size, new Uint8ClampedArray(Uint32Array.from({ length: size }, () => 0xff000000 | ((100 + Math.random() * 100) << 8)).buffer));
-        return grain.get(size)!.slice();
-      };
-      window.Worker = class {
-        onmessage?: (event: { data: unknown }) => void;
-        postMessage({ picture: { width, height } }: { picture: { width: number; height: number } }): void {
-          const data = grainOf(width * height);
-          setTimeout(() => this.onmessage?.({ data: { others: { width, height, data } } }), 5);
-        }
-        terminate(): void {}
-      } as never;
-    });
+    await fakeDressing(page, { 320: 5, 480: 5, 640: 5 });
     for (const who of [umit, cem]) {
       await who.page.evaluate(() => {
         const drawn: { side: number; red: number }[] = [];
