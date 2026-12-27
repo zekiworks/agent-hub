@@ -137,10 +137,11 @@ export function wasBehind(): "list" | "workspace" | undefined {
 }
 
 // ← leaves an open thread for its room, not the room for the list (Ümit #14422: from a thread it took her out to the
-// list); from the room it goes to the list as before.
+// list), and a thread inside a thread for that one, as "‹ Back" does beside it on a computer (render.ts; Ümit #46211);
+// from the room it goes to the list as before.
 dom.backBtn.addEventListener("click", () => {
   dom.input.blur();
-  if (openThread() !== undefined && state.view.kind === "conversation") location.hash = `#/c/${encodeURIComponent(state.view.id)}`;
+  if (openThread() !== undefined && state.view.kind === "conversation") location.hash = dom.backBtn.dataset.above ?? `#/c/${encodeURIComponent(state.view.id)}`;
   else setPhoneList(true);
 });
 

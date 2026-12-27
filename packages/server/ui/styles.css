@@ -4251,15 +4251,13 @@ button.thread-sep:focus-visible {
   flex: none;
   margin-left: auto;
 }
-/* On a phone the reply count gives way, "All threads" (› and ⋯ open the list) and where "‹ Back" leads, so
-   the thread's own title has the room (Ümit #41535). */
+/* On a phone the reply count gives way and "All threads" (⋯ has Threads…), so the thread's own title has the room
+   (Ümit #41535); and "‹ Back ›", which did the same as the bar's ← right above it (Ümit #46211). */
 @media (max-width: 640px) {
   .thread-crumb {
-    padding-inline: 12px;
+    padding: 2px 12px;
   }
-  .thread-crumb .thread-meta,
-  .thread-crumb .thread-all,
-  .thread-back-to {
+  .thread-crumb > :not(.thread-title) {
     display: none;
   }
 }

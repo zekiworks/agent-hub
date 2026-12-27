@@ -582,12 +582,20 @@ function untitledName(root: Message): string {
   return `Thread of @${root.from}: ${words.length > 60 ? `${words.slice(0, 59)}…` : words || "(file)"}`;
 }
 
+function setBackName(name: string): void {
+  dom.backBtn.title = name;
+  dom.backBtn.setAttribute("aria-label", name);
+}
+
 /**
  * Above an open thread: "‹ Back to #room › its title" (Can #17615), else "thread of @x: …"; the room a click (or Enter)
  * away (Can #14203). Above a sub-thread (Ümit #23979): "‹ Back to <its thread's title> › its title", back to the thread.
  */
 function renderCrumb(conversationId: string, root: Message | undefined, threads: Threads | undefined, messages: readonly Message[]): void {
   dom.threadCrumb.hidden = dom.barThread.hidden = !root;
+  // A phone's ← is the only way back there, and takes the same step (phones.ts; Ümit #46211).
+  delete dom.backBtn.dataset.above;
+  setBackName("Conversations");
   if (!root) {
     dom.barThread.replaceChildren();
     return dom.threadCrumb.replaceChildren();
@@ -596,16 +604,17 @@ function renderCrumb(conversationId: string, root: Message | undefined, threads:
   const parentSeq = threads?.parentOf.get(root.seq);
   const parent = parentSeq === undefined ? undefined : messages.find((m) => m.seq === parentSeq);
   // A button that reads as one: "‹ Back to #room" (Ümit #14688, #14705: the lilac name alone was not found); a phone
-  // shows "‹ Back" (styles.css).
+  // has its ← instead (styles.css).
   const above = parent ? (parent.threadTitle ?? untitledName(parent)) : conv ? conversationTitle(conv) : "the room";
+  const hash = parent ? threadHash(conversationId, parent.seq) : viewHash({ kind: "conversation", id: conversationId });
   const goesBack = (back: HTMLButtonElement): HTMLButtonElement => {
     back.type = "button";
     back.title = parent ? "Back to the thread (Esc)" : "Back to the room (Esc)";
-    back.addEventListener("click", () => {
-      location.hash = parent ? threadHash(conversationId, parent.seq) : viewHash({ kind: "conversation", id: conversationId });
-    });
+    back.addEventListener("click", () => (location.hash = hash));
     return back;
   };
+  dom.backBtn.dataset.above = hash;
+  setBackName(`Back to ${above}`);
   const back = goesBack(h("button", "thread-back", "‹ Back"));
   back.append(h("span", "thread-back-to", ` to ${above}`));
   const n = threads?.replies.get(root.seq)?.length ?? 0;
