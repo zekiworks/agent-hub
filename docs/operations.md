@@ -1304,23 +1304,32 @@ picture's upper corner.
 - **Through the Hub:** pictures have a connection of their own (`/ws/call-video`, at the website's own address), open
   only while a camera is on. A reverse proxy must pass it on as it does `/ws/call`. Nothing is recorded, stored or
   logged, and agents get no pictures.
-- **Size,** in three steps, by the longer side: 320 pixels 8 times a second (up to 0.1 MB/s for each camera), 480 pixels
-  12 times (about 0.25 MB/s) and 640 pixels 15 times (about 0.6 MB/s). Everyone begins with the first. Each person gets
-  each camera in the step that fits how large it is drawn on their screen, as far as the lines carry it: a small picture in
-  a row stays small, one in the whole screen gets larger. No step is made while nobody gets it, and no picture while nobody
-  looks.
-- **What the lines carry** is measured on the small pictures, for each person up and down: 480 pixels from about 5 Mbit/s, 640
-  from about 10, one step every 2 seconds. When a line gets slower the next few pictures show it, and it goes back at once. One
-  person on a slow line gets the small pictures, and nobody else has less for it.
+- **Size,** in three steps, by the longer side: 320 pixels up to 8 times a second (about 0.1 MB/s for each camera), 480
+  pixels up to 12 times (0.2 MB/s) and 640 pixels up to 15 times (0.45 MB/s). The larger two are written with a little less
+  JPEG quality where a scene is full of detail, to stay within 17 and 32 kB each. Everyone begins with the first. Each person
+  gets each camera in the step that fits how large it is drawn on their screen, as far as the lines carry it: a small picture
+  in a row stays small, one in the whole screen gets larger. No step is made while nobody gets it, and no picture while
+  nobody looks.
+- **What the lines carry** is measured on the pictures that go over them anyway, for each person up and down: 480 pixels from
+  about 5 Mbit/s, 640 from about 10, one step every 2 seconds. It counts too how far away the Hub is, as only so much is on its
+  way at once: 70 ms there and back, 640 pixels is for one other camera, 480 for two; at 20 ms, 640 for two and 480 for
+  five. A line on which the times vary by 30 ms, or which loses 1 in 100 packets, stays at 320. When a line gets slower the
+  next few pictures show it, and it goes back at once, and tries again after 10 seconds, then ever more rarely.
+- **Different people, different sizes:** a computer sends two sizes at once if it must, 320 and a larger one, so someone on a
+  slow line has the small pictures and the others keep the larger; who gets the larger one gets the same, 480 if that is
+  all one of them can have. A phone sends one size, for its battery and its data: the larger one if everyone's line carries
+  it, else the small one for all.
 - **At most:** 640 pixels in a call of up to 4 people with cameras, 480 with 5 or 6, 320 with more, and always 320 while a
-  screen is shared; 480 on phones and tablets, for their battery. With a background, as large as the device puts it in
-  8 times a second, and on phones 320. The Hub passes on no more than 1 MB/s of one camera and 4 MB/s of all cameras of a
-  call together. It sends out up to 7 MB/s for a call of 4 whose cameras are all seen large.
+  screen is shared; 480 on phones and tablets, for their battery, about twice the data of 320 (0.19 for 0.1 MB/s, sent by one
+  with one camera on). With a background, as large as the device puts it in 8 times a second, and on phones 320. The Hub
+  passes on no more than 1 MB/s of one camera and 4 MB/s of all cameras of a call together. It sends out up to 6 MB/s for a
+  call of 4 whose cameras are all seen large.
 - A page still open from before an update has the pictures of the first step.
 - **The sound goes first:** a page gets the next pictures once it has drawn the last ones, so a slow connection has fewer
   pictures rather than late sound. On a line of 1 Mbit/s, 3 cameras came at 2 to 3 pictures a second each, and the sound
-  up to 0.1 s later than without them. The larger steps come only where one picture holds the sound up by 0.04 s at most.
-  Should a quick line suddenly be 20 times slower, those on their way hold the sound up once, by about 0.6 s.
+  up to 0.1 s later than without them. The larger steps come only where one picture holds the sound up by 0.04 s at most, and
+  no more than 36 kB of them are on their way to someone at once. Should a line of 20 Mbit/s suddenly have 1, those hold the
+  sound up once by 0.3 s, as much as small pictures do.
 - Without permission or without a camera the call says so and goes on.
 
 ### Sharing a screen

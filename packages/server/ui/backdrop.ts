@@ -69,6 +69,8 @@ export interface Dressing {
 const QUICK_MS = 80;
 const SLOW_MS = 100;
 const REST_MS = 25;
+/** The first few of another size say little: everything for it is made anew. */
+const FIRST = 3;
 
 /** What I see of myself then, in `view`'s place. */
 export const dressedView = h("canvas");
@@ -81,8 +83,8 @@ nobodyNote.hidden = true;
 const NOBODY_AFTER = 8;
 
 
-/** `aim`: of which of STEPS the next is to be. `made`: another one is there. `failed`: there will be none, nor a Dressing if that is so from the start. */
-export function dress(view: HTMLVideoElement, aim: () => number, shownPeople: () => number[], made: () => void, failed: () => void): Dressing | undefined {
+/** `aim`: of which of STEPS the next is to be. `done`: another one is there. `failed`: there will be none, nor a Dressing if that is so from the start. */
+export function dress(view: HTMLVideoElement, aim: () => number, shownPeople: () => number[], done: () => void, failed: () => void): Dressing | undefined {
   const choice = backdrop();
   let closed = false;
   const fail = (): void => {
@@ -102,9 +104,10 @@ export function dress(view: HTMLVideoElement, aim: () => number, shownPeople: ()
   const taking = h("canvas");
   const others = h("canvas");
   let startedAt = 0;
-  let step: (typeof STEPS)[number] = STEPS[0];
-  /** How long one took lately. */
+  /** Of which of STEPS the last one is, and how long those took lately, `made` of them since the size changed. */
+  let k = 0;
   let took = 0;
+  let made = 0;
   const climb = new Climb();
   let size = "";
   let takenOf = -1;
@@ -123,12 +126,13 @@ export function dress(view: HTMLVideoElement, aim: () => number, shownPeople: ()
   const pace = new Pace(take);
   const capture = (): void => {
     const again = view.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || view.videoWidth === 0 || view.currentTime === takenOf;
-    if (again) return pace.in(step.ms / 4);
-    step = STEPS[aim()]!;
+    if (again) return pace.in(STEPS[k]!.ms / 4);
+    // One larger than it keeps up with may still be asked for.
+    k = Math.min(aim(), climb.step);
     startedAt = performance.now();
     takenOf = view.currentTime;
     shown = shownPeople();
-    const scale = Math.min(1, step.side / Math.max(view.videoWidth, view.videoHeight));
+    const scale = Math.min(1, STEPS[k]!.side / Math.max(view.videoWidth, view.videoHeight));
     const [width, height] = [Math.round(view.videoWidth * scale), Math.round(view.videoHeight * scale)];
     if (taking.width !== width) taking.width = width;
     if (taking.height !== height) taking.height = height;
@@ -140,7 +144,7 @@ export function dress(view: HTMLVideoElement, aim: () => number, shownPeople: ()
     let wallpaper: Pixels | null | undefined;
     if (size !== `${width} ${height}`) {
       size = `${width} ${height}`;
-      took = 0;
+      took = made = 0;
       wallpaper = null;
       if (choice === "leaf") {
         drawLeaf(pen, width, height);
@@ -173,12 +177,15 @@ export function dress(view: HTMLVideoElement, aim: () => number, shownPeople: ()
     dressing.count++;
     dressing.shown = shown;
     keepUp(performance.now());
-    made();
-    pace.in(Math.max(0, startedAt + step.ms - performance.now(), step === STEPS[0] ? 0 : REST_MS));
+    done();
+    pace.in(Math.max(0, startedAt + STEPS[k]!.ms - performance.now(), k === 0 ? 0 : REST_MS));
   };
   const keepUp = (now: number): void => {
+    if (++made < FIRST) return;
     took = took ? took * 0.8 + (now - startedAt) * 0.2 : now - startedAt;
-    climb.to(Math.min(STEPS.length - 1, Math.max(0, climb.step + (took > SLOW_MS ? -1 : took < QUICK_MS ? 1 : 0))));
+    // Up only from the largest it may make, once that was timed; down to the next below what was too slow.
+    if (took > SLOW_MS) climb.to(Math.max(0, k - 1));
+    else if (took < QUICK_MS && k === climb.step) climb.to(Math.min(STEPS.length - 1, k + 1));
     dressing.most = climb.step;
   };
   worker.onerror = fail;

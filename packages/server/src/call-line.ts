@@ -3,10 +3,20 @@
 import { STEPS } from "./call-video";
 
 /** The longest one picture may take a line, whose sound waits meanwhile; and how much of its time all of them together. */
-const HOLD_MS = 40;
+export const HOLD_MS = 40;
 const SHARE = 0.5;
 /** A step once reached is kept up to this many times that: on the edge it went up and down without end. */
 const SLACK = 1.5;
+/**
+ * No more than this may be on its way at once, or one picture: a line may fall to 1 Mbit/s at any time, and then the sound
+ * waits behind all of it, 0.3 s for so much. Two pictures of the second step fit. So the longer the way, the less goes over
+ * it in a second, however quick it is.
+ */
+export const WINDOW_BYTES = 36_000;
+/** Until the page has drawn one and says so, beside the way there and back. */
+const DRAWN_MS = 10;
+/** A step that has pictures less often than the smallest is no better, but for so much; and again so much for one it has. */
+const RARER = 1.1;
 /** A step up is taken after this long, and after a step down only after this; twice that where the last one up held no longer than HELD_MS. */
 const UP_MS = 2000;
 const AGAIN_MS = 10_000;
@@ -16,8 +26,14 @@ const HELD_MS = 30_000;
 const LATE_MS = 250;
 /** A frame smaller than this says nothing of a line's pace. */
 const TELLING_BYTES = 2000;
-/** The quickest small frame of this long, or of the time before it, stands for an empty line. */
+/** Browsers tell the time in steps of up to a millisecond or more: nothing is taken for quicker. */
+const LEAST_MS = 1;
+/** The quickest frame of this long, or of the time before it, stands for an empty line. */
 const EMPTY_MS = 15_000;
+/** Two clocks may drift apart by this much meanwhile. */
+const DRIFT_MS = 20;
+/** So many times in a row that cannot be: the page's clock was set, or stood still while its computer slept. Nothing known by it holds. */
+const STRANGE = 5;
 
 /** Pictures that come one every `ms`. */
 export interface Load {
@@ -49,11 +65,71 @@ export class Climb {
   }
 }
 
+/** The least of what came in the last EMPTY_MS or twice that, by the Hub's clock. */
+class Least {
+  private now = Infinity;
+  private before = Infinity;
+  private until = 0;
+
+  add(value: number, now: number): void {
+    if (now >= this.until) {
+      this.before = now < this.until + EMPTY_MS ? this.now : Infinity;
+      this.now = Infinity;
+      this.until = now + EMPTY_MS;
+    }
+    this.now = Math.min(this.now, value);
+  }
+
+  get value(): number {
+    return Math.min(this.now, this.before);
+  }
+}
+
+/**
+ * A page's clock beside the Hub's (all in ms). How far ahead it is lies between two bounds: nothing comes before it was
+ * sent, either way. A time the page says beyond them cannot be, and moves nothing here.
+ */
+export class PageClock {
+  /** The least from sent to come, down and up, each read from both clocks. */
+  private down = new Least();
+  private up = new Least();
+  private strange = 0;
+
+  get lost(): boolean {
+    return this.strange >= STRANGE;
+  }
+
+  /** The page says now that it was `at` by its clock: when it sent this, or when what the Hub `sent` was there. Whether that can be. */
+  tells(at: unknown, now: number, sent?: number): at is number {
+    if (typeof at !== "number" || !Number.isFinite(at)) return false;
+    if (at - now > this.down.value + DRIFT_MS || (sent !== undefined && sent - at > this.up.value + DRIFT_MS)) {
+      this.strange++;
+      return false;
+    }
+    this.strange = 0;
+    this.up.add(now - at, now);
+    if (sent !== undefined) this.down.add(at - sent, now);
+    return true;
+  }
+
+  /** There and back on an empty line. */
+  get trip(): number {
+    return this.down.value + this.up.value;
+  }
+
+  /** By the Hub's clock, when what was there `at` had come on an empty line in no time at all. */
+  came(at: number): number {
+    return at - this.down.value;
+  }
+
+  /** The same for when what the page sent `at` would have come. */
+  sent(at: number): number {
+    return at + this.up.value;
+  }
+}
+
 export class Line {
   private readonly climb = new Climb();
-  /** The least time from sent to come of a small frame, now and before. The two are read from two clocks, so only what is more counts. */
-  private least: [number, number] = [Infinity, Infinity];
-  private leastUntil = 0;
   private last = -Infinity;
   private recent: number[] = [];
   /** How long it takes for a byte (ms). */
@@ -64,22 +140,11 @@ export class Line {
     return this.climb.step;
   }
 
-  /** A small frame went over it while no picture did. */
-  small(sent: number, came: number): void {
-    if (came >= this.leastUntil) {
-      this.least = [Infinity, this.least[0]];
-      this.leastUntil = came + EMPTY_MS;
-    }
-    this.least[0] = Math.min(this.least[0], came - sent);
-  }
-
-  /** A picture, or a piece of one, did; `came` once all of it was there. */
+  /** A picture, or a piece of one, went over it, by the Hub's clock (PageClock); `came` once all of it was there. In the order they were sent. */
   picture(sent: number, came: number, bytes: number): void {
-    const empty = Math.min(...this.least);
-    if (empty === Infinity || came < this.last) return;
     // Behind another one it had to wait for that first.
-    const took = Math.max(0, came - Math.max(sent + empty, this.last));
-    this.last = came;
+    const took = Math.max(LEAST_MS, came - Math.max(sent, this.last));
+    this.last = Math.max(this.last, came);
     if (bytes < TELLING_BYTES) return;
     const now = took / bytes;
     this.recent = [...this.recent.slice(-4), now];
@@ -95,12 +160,32 @@ export class Line {
     return this.slow !== undefined && bytes * this.slow <= HOLD_MS * slack;
   }
 
-  /** Whether the step changed: to the largest of which all that would then go over it, `loads`, is carried. */
-  judge(loads: (step: number) => Load[]): boolean {
+  /** The same of one that is there already, of a step the line has. */
+  takes(bytes: number): boolean {
+    return this.holds(bytes, SLACK);
+  }
+
+  /** How long it takes until one of each of `all` has gone over it, where a way there and back takes `trip`, with so many of them at once. */
+  private round(all: Load[], trip: number, atOnce: number): number {
+    const largest = Math.max(...all.map(({ bytes }) => bytes));
+    return (all.length / atOnce) * (trip + DRAWN_MS + atOnce * largest * this.slow!);
+  }
+
+  /**
+   * Whether the step changed: to the largest of which all that would then go over it, `loads`, is carried, and one picture of
+   * it held no longer than it may, also while nobody sees it that large (`largest`). `trip`: there and back. `aside`: each load
+   * has its own turn, as those of one page's camera; else they wait for each other, within WINDOW_BYTES.
+   */
+  judge(trip: number, loads: (step: number) => Load[], largest: (step: number) => number, aside = false): boolean {
     const fits = (step: number): boolean => {
       const all = loads(step);
-      const slack = step <= this.step ? SLACK : 1;
-      return all.every(({ bytes }) => this.holds(bytes, slack)) && all.reduce((sum, { bytes, ms }) => sum + bytes / ms, 0) * this.slow! <= SHARE * slack;
+      const kept = step <= this.step;
+      const slack = kept ? SLACK : 1;
+      if (![largest(step), ...all.map(({ bytes }) => bytes)].every((bytes) => this.holds(bytes, slack))) return false;
+      if (all.reduce((sum, { bytes, ms }) => sum + bytes / ms, 0) * this.slow! > SHARE * slack) return false;
+      const least = loads(0);
+      const atOnce = aside ? all.length : Math.max(1, Math.floor(WINDOW_BYTES / Math.max(...all.map(({ bytes }) => bytes))));
+      return this.round(all, trip, atOnce) <= Math.max(STEPS[0].ms, this.round(least, trip, aside ? least.length : 2)) * RARER * (kept ? RARER : 1);
     };
     let most = STEPS.length - 1;
     while (most > 0 && !fits(most)) most--;
