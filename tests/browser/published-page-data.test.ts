@@ -126,6 +126,38 @@ browserTest("a page hears nothing that its own publisher did not publish, and no
   }
 }, 60_000);
 
+browserTest("a page taken out of what is published hears no more, not after starting again either; one whose file was replaced goes on", async () => {
+  const id = await room();
+  const scores = await publish(id, "scores.json", '{"solved":1}');
+  const itself = await publish(id, "results.html", results(["scores.json"]));
+  const { page, context, errors } = await open(id);
+  try {
+    await frame(page).getByText("1 solved").waitFor({ timeout: 10_000 });
+    await update(itself, "results.html", results(["scores.json"], "<title>new</title>"));
+    await update(scores, "scores.json", '{"solved":2}');
+    await frame(page).getByText("2 solved").waitFor({ timeout: 10_000 });
+    expect(await heard(page)).toEqual(['scores.json: {"solved":1}', 'scores.json: {"solved":2}']);
+
+    const gone = "scores.json: This page gets no data: it is not published in this conversation.";
+    const res = await fetch(`${hub.url}/api/conversations/${encodeURIComponent(id)}/published/${itself}`, { method: "DELETE", headers: { "Content-Type": "application/json", ...hub.as("carol") }, body: JSON.stringify({ from: "carol" }) });
+    expect(res.ok).toBe(true);
+    await update(scores, "scores.json", '{"solved":3}');
+    expect((await hears(page, 3)).slice(2)).toEqual([gone]);
+    // Drawn again somewhere else, it starts again.
+    await page.evaluate(() => {
+      addEventListener("message", ({ data }) => data?.heard && Object.assign(window, { heard: data.heard }));
+      const frame = document.querySelector<HTMLIFrameElement>("#pane-body iframe.doc-frame")!;
+      frame.srcdoc += " ";
+    });
+    await page.waitForFunction(() => (window as unknown as { heard?: string[] }).heard?.length, undefined, { timeout: 10_000 });
+    await Bun.sleep(400);
+    expect(await page.evaluate(() => (window as unknown as { heard: string[] }).heard)).toEqual([gone]);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
 browserTest("out of sight a page's data is not fetched, and is there when it is shown; a page that follows its own newest version has it at once", async () => {
   const id = await room();
   const scores = await publish(id, "scores.json", '{"solved":1}');

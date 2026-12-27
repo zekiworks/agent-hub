@@ -23,12 +23,13 @@ interface Held {
 interface Feed {
   frame: HTMLIFrameElement;
   conversationId: string;
-  /** The page's own file, and who published it, once that is known: it stays theirs when another takes its place. */
+  /** The page's own file, and the versions it is, or was before another file took its place: it is published as long as they are. */
   file: string;
-  by?: Set<string>;
+  versions: Set<number>;
   names: string[];
   held: Map<string, Held>;
-  /** Counts the page's starts. */
+  /** Of these the page was told since it started; `start` counts that. */
+  told: Set<string>;
   start: number;
 }
 /** Of the pages that have loaded; one taken out of the document loads again when it is put back. */
@@ -42,11 +43,11 @@ export function feedPage<View extends FileView>(view: View, file: FileRef, conve
       const names = text === undefined ? [] : [...new Set(metasOf(text, "agent-hub-data"))].filter(Boolean).slice(0, MAX_NAMES);
       const frame = view.element.querySelector<HTMLIFrameElement>("iframe.doc-frame");
       if (names.length === 0 || !frame) return;
-      const feed: Feed = { frame, conversationId, file: file.id, names, held: new Map(), start: 0 };
+      const feed: Feed = { frame, conversationId, file: file.id, names, versions: new Set(), held: new Map(), told: new Set(), start: 0 };
       frame.addEventListener("load", () => {
         feed.start++;
+        feed.told.clear();
         feeds.add(feed);
-        for (const [name, held] of feed.held) void tell(feed, name, held);
         bring(feed);
         whenSeen(frame, () => bring(feed));
       });
@@ -76,13 +77,14 @@ export function fedInSight(conversationId: string): boolean {
 function bring(feed: Feed): void {
   const list = publishedNow(feed.conversationId);
   if (!list) return;
-  const by = new Set(list.flatMap(({ versions }) => versions.filter(({ file }) => file.id === feed.file).map(({ publishedBy }) => publishedBy)));
-  if (by.size > 0) feed.by = by;
+  const own = list.flatMap(({ versions }) => versions.filter(({ id, file }) => file.id === feed.file || feed.versions.has(id)));
+  feed.versions = new Set(own.map(({ id }) => id));
+  const by = new Set(own.map(({ publishedBy }) => publishedBy));
   for (const name of feed.names) {
-    const found = find(feed, name, list);
+    const found = find(by, name, list);
     const is = "error" in found ? found.error : found.file.id;
-    if (feed.held.get(name)?.is === is) continue;
-    // Another page may have it already: the one this one takes the place of.
+    if (feed.told.has(name) && feed.held.get(name)?.is === is) continue;
+    // It may be here from before the page started again, or another page has it: the one this one takes the place of.
     const known = [...feeds].map((other) => other.held.get(name)).find((held) => held?.is === is);
     const held = known ?? { is, said: "error" in found ? Promise.resolve(found) : read(name, found.file, found.at) };
     feed.held.set(name, held);
@@ -90,8 +92,9 @@ function bring(feed: Feed): void {
   }
 }
 
-function find({ by }: Feed, name: string, list: PublishedName[]): { file: FileRef; at: number } | { error: string } {
-  if (!by) return { error: "This page gets no data: it is not published in this conversation." };
+/** File `name` for a page published by these. */
+function find(by: ReadonlySet<string>, name: string, list: PublishedName[]): { file: FileRef; at: number } | { error: string } {
+  if (by.size === 0) return { error: "This page gets no data: it is not published in this conversation." };
   const version = list.find((published) => sameName(published.name, name))?.versions[0];
   if (!version) return { error: `${name} is not published in this conversation.` };
   if (!by.has(version.publishedBy)) return { error: `${name} was published by @${version.publishedBy}, who did not publish this page.` };
@@ -111,9 +114,10 @@ async function read(name: string, file: FileRef, at: number): Promise<{ data: un
 }
 
 async function tell(feed: Feed, name: string, held: Held): Promise<void> {
+  feed.told.add(name);
   const { start } = feed;
   const said = await held.said.catch(() => undefined);
-  // The page has started again since, or a newer file is on its way.
+  // The page has started again since, or it is told something newer: another file, or that it gets none any more.
   if (feed.start !== start || feed.held.get(name) !== held) return;
   if (!said) feed.held.delete(name);
   feed.frame.contentWindow?.postMessage({ type: "agent-hub:data", name, ...(said ?? { error: `${name} could not be loaded.` }) }, "*");
