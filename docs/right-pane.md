@@ -271,7 +271,7 @@ addEventListener("message", ({ source, data }) => {
 
 An opened page has no key to the Hub and cannot fetch the files itself, but it can send what it knows elsewhere. So it gets
 only files whose newest version was published by whoever published the page, and none while it is not published in that
-conversation itself. An error comes in their place also for a name not published, a file that is no JSON, and one over 10 MB.
+conversation itself. Unpublish the page, and an open one hears no more; with its file replaced it goes on. An error comes in their place also for a name not published, a file that is no JSON, and one over 10 MB.
 A downloaded copy hears nothing: put the latest data into the HTML too if it is to show something there.
 
 **Follow the newest version.** An HTML file with
