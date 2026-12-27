@@ -509,6 +509,8 @@ for (const [screen, width] of [["phone", 320], ["phone", 390], ["phone", 430], [
         if (width === 580) {
           // As its edge is dragged, from the narrowest to wider than that and back.
           const wide = (await head.boundingBox())!.width;
+          // At once, as under a hand: asked in the middle of a move, Chrome tells of a moment between two frames, never painted.
+          const still = await page.addStyleTag({ content: "*, ::before, ::after { transition: none !important; }" });
           const broken = await head.evaluate(async (head) => {
             const app = document.querySelector<HTMLElement>(".app")!;
             const broken: number[] = [];
@@ -523,6 +525,7 @@ for (const [screen, width] of [["phone", 320], ["phone", 390], ["phone", 430], [
             }
             return broken;
           });
+          await still.evaluate((style) => (style as HTMLElement).remove());
           expect([name, broken]).toEqual([name, []]);
           // Its width moves there in a moment; those that left are back then, in their places.
           await page.waitForFunction((was) => document.querySelector(".doc-head")!.getBoundingClientRect().width === was, wide, { timeout: 5_000 });
