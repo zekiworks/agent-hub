@@ -1,7 +1,7 @@
 // A low window, as a small laptop's half screen (Ümit #43760, reopened by Codex): three whole lines of messages, the box to
 // write in and Send, in a call with a camera on too, and with the Workspace: that opens over the conversation there.
 import { afterAll, beforeAll, expect } from "bun:test";
-import { chromium, type Browser, type Page } from "playwright-core";
+import { chromium, type Browser, type Page, type WebSocketRoute } from "playwright-core";
 import { browserTest, chromePath } from "../support/browser";
 import { post, startHub, type TestHub } from "../support/hub";
 
@@ -129,6 +129,9 @@ browserTest("opened in a low window the Workspace is over the conversation with 
   const id = await room("low-over");
   const other = await room("low-other");
   const page = await open(id);
+  const sockets: WebSocketRoute[] = [];
+  await page.routeWebSocket(/\/ws\/viewer/, (socket) => void (socket.connectToServer(), sockets.push(socket)));
+  await page.reload();
   const rail = page.locator('#ws-rail [data-ext="search"]');
   const search = page.locator(".search-input");
   await page.locator("#composer-input").fill("reply");
@@ -155,6 +158,14 @@ browserTest("opened in a low window the Workspace is over the conversation with 
   await post(hub, "/api/messages", "umit", { from: "umit", conversationId: id, text: "behind it" });
   const badge = page.locator("#room-list .side-item", { hasText: "low-over" }).locator(".badge, .unread-badge").first();
   await badge.waitFor({ state: "attached", timeout: 5000 });
+  // Nor does a new connection make it read (Codex #45248).
+  const again = page.waitForResponse((res) => res.url().endsWith("/api/state"), { timeout: 10_000 });
+  await sockets.at(-1)!.close();
+  await again;
+  await Bun.sleep(700);
+  const { conversations } = (await (await fetch(`${hub.url}/api/state`, { headers: hub.as("can") })).json()) as { conversations: { id: string; seen?: Record<string, number>; lastMessageAt: number }[] };
+  const now = conversations.find((c) => c.id === id)!;
+  expect([await badge.count(), (now.seen?.can ?? 0) < now.lastMessageAt]).toEqual([1, true]);
   await page.locator("#pane-close").click();
   await badge.waitFor({ state: "detached", timeout: 5000 });
   // A message found there, and another room, are opened in sight.
