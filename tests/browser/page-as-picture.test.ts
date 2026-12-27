@@ -263,7 +263,7 @@ browserTest("a page that answers with anything but its picture, late, twice or f
       await show(page, strange, name);
       await say(page, `before ${name}`);
       await button(page, "Copy as a picture").click();
-      const said = page.getByRole("status").filter({ hasText: "This page can't be copied as a picture" });
+      const said = page.getByRole("status").filter({ hasText: `${name} can't be copied as a picture` });
       await said.waitFor({ timeout: 8_000 });
       await said.getByText("Share sends the file instead:").waitFor();
       expect(await page.locator(".doc-copy.copy-failed").count()).toBe(1);
@@ -275,7 +275,7 @@ browserTest("a page that answers with anything but its picture, late, twice or f
     // Shared, it is the same; the notice then has the file.
     await more(page);
     await button(page, "Share as a picture").click();
-    const said = page.getByRole("status").filter({ hasText: "This page can't be shared as a picture" });
+    const said = page.getByRole("status").filter({ hasText: "breaks-ours.html can't be shared as a picture" });
     await said.getByRole("button", { name: /^Share/ }).click({ timeout: 8_000 });
     await page.waitForFunction(() => (window as unknown as Kept).shared.length > 0, undefined, { timeout: 5_000 });
     expect(await page.evaluate(() => (window as unknown as Kept).shared.map((data) => data.files![0]!.name))).toEqual(["breaks-ours.html"]);
@@ -285,6 +285,45 @@ browserTest("a page that answers with anything but its picture, late, twice or f
   }
 }, 90_000);
 
+browserTest("a tab chosen by the page's address is the one copied; an <?xml?> line before the DOCTYPE leaves the page as it is (Codex #45033)", async () => {
+  const tabs = `<?xml version="1.0" encoding="UTF-8"?>
+<!doctype html><html lang="en"><head id="top"><style>body{margin:0}div{height:200px;background:rgb(10, 20, 200)}#south:target ~ div{background:${SOUTH}}</style></head><body><i id="south"></i><div></div><script>location.hash = "south"; document.title = [document.compatMode, document.doctype?.name, document.head.id].join(" ")</script></body></html>`;
+  const pages = await room({ "tabs.html": tabs });
+  const { page, context, errors } = await open(pages);
+  try {
+    const frame = await show(page, pages, "tabs.html");
+    expect(await frame.evaluate(() => document.title)).toBe("CSS1Compat html top");
+    await button(page, "Copy as a picture").click();
+    await page.locator(".doc-copy.copy-confirmed").waitFor({ timeout: 5_000 });
+    await look(page, "clipboard");
+    expect(await colourOf(page, frame, "div")).toBe(SOUTH);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 40_000);
+
+browserTest("a copy that fails after another page was opened and copied says which file it was; the later picture stays (Codex #45031)", async () => {
+  const pages = await room({ "silent.html": hostile(""), "fine.html": `<!doctype html><style>body{margin:0;height:300px;background:rgb(1, 120, 90)}</style>` });
+  const { page, context, errors } = await open(pages);
+  try {
+    await show(page, pages, "silent.html");
+    await button(page, "Copy as a picture").click();
+    await show(page, pages, "fine.html");
+    await button(page, "Copy as a picture").click();
+    await page.locator(".doc-copy.copy-confirmed").waitFor({ timeout: 5_000 });
+    const size = await look(page, "clipboard");
+    const said = page.getByRole("status").filter({ hasText: "silent.html can't be copied as a picture" });
+    await said.waitFor({ timeout: 8_000 });
+    // Nothing to save or share there any more.
+    expect(await said.locator("a, button").count()).toBe(0);
+    expect(await look(page, "clipboard")).toEqual(size);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 40_000);
+
 browserTest("a page too long for one picture gives its first part, and says so; a long one is whole, only less sharp", async () => {
   // A line of another colour every 1000 px.
   const long = (thousands: number): string =>
@@ -292,7 +331,7 @@ browserTest("a page too long for one picture gives its first part, and says so; 
   const pages = await room({ "long.html": long(20), "too-long.html": long(60) });
   const { page, context, errors } = await open(pages);
   try {
-    const said = page.getByRole("status").filter({ hasText: "Only the first part is in the picture" });
+    const said = page.getByRole("status").filter({ hasText: "Only the first part of too-long.html is in the picture" });
     for (const [name, last, whole] of [["long.html", 19, true], ["too-long.html", 20, false]] as const) {
       const frame = await show(page, pages, name);
       await button(page, "Copy as a picture").click();
@@ -342,7 +381,7 @@ browserTest("fonts and pictures from elsewhere are left out, their room kept; wi
     await show(page, pages, "looks.html");
     await say(page, "before");
     await button(page, "Copy as a picture").click();
-    await page.getByRole("status").filter({ hasText: "This page can't be copied as a picture" }).waitFor({ timeout: 8_000 });
+    await page.getByRole("status").filter({ hasText: "can't be copied as a picture" }).waitFor({ timeout: 8_000 });
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("before");
     expect(errors).toEqual([]);
   } finally {

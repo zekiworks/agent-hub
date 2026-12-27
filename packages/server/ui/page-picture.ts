@@ -34,7 +34,8 @@ export function showPage(frame: HTMLIFrameElement, text: string): void {
  */
 function withDrawer(text: string): string {
   const attributes = String.raw`(?:[\t\n\f\r ]+[^\t\n\f\r "'<>/=]+(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r "'=<>\x60]+))?)*[\t\n\f\r ]*`;
-  const between = String.raw`(?:[\t\n\f\r ]|<!--(?:-?>|[^]*?--!?>))*`;
+  // An <?xml …?> there is a comment to HTML.
+  const between = String.raw`(?:[\t\n\f\r ]|<!--(?:-?>|[^]*?--!?>)|<\?[^>]*>)*`;
   const start = new RegExp(`^${between}(?:<!doctype[^>]*>${between})?(?:<html${attributes}>${between})?(?:<head${attributes}>)?`, "i").exec(text)![0].length;
   return `${text.slice(0, start)}<script>(${answerWithPicture})(${MAX_PIXELS},${MAX_SIDE})</script>${text.slice(start)}`;
 }
@@ -134,6 +135,9 @@ function answerWithPicture(maxPixels: number, maxSide: number): void {
     const copies = [page, ...page.querySelectorAll<HTMLElement>("*")];
     const copyOf = new Map(all.map((from, i) => [from as Element, copies[i]!]));
     for (const [from, to] of copyOf) copyElement(from as HTMLElement, to);
+    // The one the page's address names: the tab chosen, in some (Codex #45033). A picture has no address.
+    const target = document.querySelector(":target");
+    if (target) copyOf.get(target)!.setAttribute("data-hub-target", "");
     for (const from of all) if (from !== root && (from.scrollTop || from.scrollLeft)) copyScrolled(from, copyOf);
     // XML takes fewer comments than HTML, and fewer names: <o:p>, or a < that was meant as text.
     const comments = document.createNodeIterator(page, NodeFilter.SHOW_COMMENT);
@@ -257,16 +261,16 @@ function answerWithPicture(maxPixels: number, maxSide: number): void {
 
   /**
    * CSS that means in the picture what it means here: its window is as high as the page, it may have other colours to prefer,
-   * and the document's root is not its root.
+   * the document's root is not its root, and it has no address, nor links.
    */
   function asHere(css: string): string {
     const [w, h] = [innerWidth / 100, innerHeight / 100];
     const units: Record<string, number> = { vw: w, vi: w, vh: h, vb: h, vmin: Math.min(w, h), vmax: Math.max(w, h) };
     return css.replace(
-      /\/\*[^]*?\*\/|"(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*'|url\([^"')]*\)|@media([^{;]+)|:(root|link|any-link)(?![\w-])|([\s:(,*/+]-?)(\d*\.?\d+)[sld]?(v(?:w|h|i|b|min|max))(?![\w-])/gi,
+      /\/\*[^]*?\*\/|"(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*'|url\([^"')]*\)|@media([^{;]+)|:(root|target|link|any-link)(?![\w-])|([\s:(,*/+]-?)(\d*\.?\d+)[sld]?(v(?:w|h|i|b|min|max))(?![\w-])/gi,
       (all: string, media?: string, pseudo?: string, before?: string, number?: string, unit?: string) => {
         if (media) return `@media ${matchMedia(media).matches ? "all" : "not all"}`;
-        if (pseudo) return pseudo.toLowerCase() === "root" ? "[data-hub-root]" : "[href]";
+        if (pseudo) return { root: "[data-hub-root]", target: "[data-hub-target]" }[pseudo.toLowerCase()] ?? "[href]";
         if (unit) return `${before}${Number(number) * units[unit.toLowerCase()]!}px`;
         const [picture] = /data:image\/(?!svg)[^"')]+/i.exec(all) ?? [];
         if (picture) inStyles.add(picture);
