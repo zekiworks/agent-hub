@@ -119,9 +119,10 @@ async function showStartOf(left: number, id: string): Promise<void> {
   // Only the room loads its older messages by pages.
   if (state.thread !== undefined) return;
   if (!state.caches.has(id)) await loadMessages(id);
+  // Left while the thread was still loading: only then is it known which one it is, and where in the room it stands,
+  // whichever answer comes first (Codex #45000, #45022).
+  if (!state.caches.get(id)?.messages.some((m) => m.seq === left)) await loadChain(id, left);
   const seq = start();
-  // Where it stands is its newest reply; while its replies are still on their way, back to its first message, though that
-  // comes with them (Codex #45000).
   await loadEarlierUntil(id, seq, threadsOf(state.caches.get(id)?.messages ?? []).latest.get(seq)?.seq ?? seq);
   // Not when I went on, or scrolled, meanwhile.
   if (location.hash === place && ownMoves === moves) show();

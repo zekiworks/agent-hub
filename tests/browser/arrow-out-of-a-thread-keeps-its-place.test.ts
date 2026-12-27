@@ -184,33 +184,36 @@ browserTest("phone: out of a sub-thread the room is at the thread it is in, with
 }, 40_000);
 
 for (const kind of ["a sub-thread", "a reply named by a link"]) {
-  browserTest(`phone: left before the thread has loaded, ${kind}, whose replies then come first, no message is missing either (Codex #45000)`, async () => {
-    await post(hub, "/api/settings", "maya", { from: "maya", key: "threads", value: true });
-    const { page, context, errors } = await openSite(hub, { human: "maya", phone: true, height: 750, hash: `#/c/${encodeURIComponent(dinner)}` });
-    const chain = Promise.withResolvers<void>();
-    const older = Promise.withResolvers<void>();
-    try {
-      await page.route("**/threads/*/messages", async (route) => (await chain.promise, route.continue()));
-      await page.route(/\/messages\?items=\d+&before/, async (route) => (await older.promise, route.continue()));
-      const thread = page.waitForRequest("**/threads/*/messages");
-      await page.goto(new URL(`/?direct${roomHash()}/t/${kind === "a sub-thread" ? sub : plain}`, page.url()).href);
-      await thread;
-      const paging = page.waitForRequest(/\/messages\?items=\d+&before/);
-      await leave(page);
-      await paging;
-      chain.resolve();
-      await page.locator(`#message-list .msg[data-seq="${old}"]`).waitFor({ timeout: 10_000 });
-      older.resolve();
-      await page.getByText("Message 6:").first().waitFor({ state: "attached", timeout: 10_000 });
-      expect(await inSight(page, old)).toBe(true);
-      expect(await listedFrom(page, old)).toEqual([5, ...Array.from({ length: 84 }, (_, i) => i + 6)]);
-      expect(errors).toEqual([]);
-    } finally {
-      chain.resolve();
-      older.resolve();
-      await context.close();
-    }
-  }, 40_000);
+  for (const first of ["its replies", "the room's older messages"]) {
+    browserTest(`phone: left before the thread has loaded, ${kind}, ${first} first: at its thread, no message missing (Codex #45000, #45022)`, async () => {
+      await post(hub, "/api/settings", "maya", { from: "maya", key: "threads", value: true });
+      const { page, context, errors } = await openSite(hub, { human: "maya", phone: true, height: 750, hash: `#/c/${encodeURIComponent(dinner)}` });
+      const chain = Promise.withResolvers<void>();
+      const older = Promise.withResolvers<void>();
+      const thread = kind === "a sub-thread" ? sub : plain;
+      try {
+        await page.route("**/threads/*/messages", async (route) => (await chain.promise, route.continue()));
+        await page.route(/\/messages\?items=\d+&before/, async (route) => (await older.promise, route.continue()));
+        const asked = page.waitForRequest("**/threads/*/messages");
+        await page.goto(new URL(`/?direct${roomHash()}/t/${thread}`, page.url()).href);
+        await asked;
+        await leave(page);
+        await Bun.sleep(300);
+        (first === "its replies" ? chain : older).resolve();
+        await Bun.sleep(600);
+        (first === "its replies" ? older : chain).resolve();
+        await page.locator(`#message-list .msg[data-seq="${old}"]`).waitFor({ timeout: 10_000 });
+        await page.getByText("Message 6:").first().waitFor({ state: "attached", timeout: 10_000 });
+        expect(await inSight(page, old)).toBe(true);
+        expect(await listedFrom(page, old)).toEqual([5, ...Array.from({ length: 84 }, (_, i) => i + 6)]);
+        expect(errors).toEqual([]);
+      } finally {
+        chain.resolve();
+        older.resolve();
+        await context.close();
+      }
+    }, 40_000);
+  }
 }
 
 browserTest("phone: scrolled by a finger while the older messages come, the room stays there", async () => {
