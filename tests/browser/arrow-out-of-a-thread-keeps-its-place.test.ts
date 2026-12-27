@@ -168,10 +168,13 @@ browserTest("phone: so it is when a notification opened the page (#44991)", asyn
   }
 }, 40_000);
 
-browserTest("phone: out of a sub-thread the room is at the thread it is in, with no message missing below (#44991, #44992)", async () => {
+browserTest("phone: out of a sub-thread the thread it is in is at it, and out of that one the room at the thread, with no message missing below (#44991, #44992, #46211)", async () => {
   const { page, context, errors } = await phoneAt(`/${roomHash()}/t/${sub}`, 400);
   try {
     await page.getByText("Sub-thread answer:").first().waitFor({ timeout: 10_000 });
+    await page.locator("#back-btn").click();
+    await page.waitForFunction((hash) => location.hash === hash, `${roomHash()}/t/${old}`, { timeout: 5000 });
+    expect(await inSight(page, sub)).toBe(true);
     await leave(page);
     // All of the room below the thread has come.
     await page.getByText("Message 6:").first().waitFor({ timeout: 10_000 });

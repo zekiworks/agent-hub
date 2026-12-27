@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **On a phone an open thread has one way back.** "‹ Back" stood right under ← and did the same; now there is only ←. In a
+  thread inside a thread it goes to that thread first, then to the room. The thread's list is in ⋯, **Threads…**.
 - **Share on a video or file says what it does.** On a phone it first gets the file, and may then want a second tap; under a
   message only its colour changed, so nothing seemed to happen. It now says **Getting the file…** and **Ready — tap Share
   again**, and a new message in between no longer makes it start over. The phone's list then has Save Video and Copy.

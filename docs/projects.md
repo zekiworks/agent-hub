@@ -201,7 +201,8 @@ A website setting, off by default, per browser (Settings → Messages → Thread
 - **Opening:** a click on the bar, or Enter on it, opens the chain in the main pane at `#/c/<room>/t/<root>`, under a
   breadcrumb "‹ Back to #room › <title, or Thread of @x: …> · 3 replies · All threads". "‹ Back to #room" or Esc goes
   back, to the place the room was left at, or, where the thread was opened from elsewhere (a notification, a link), to the
-  message it starts from; › or "All threads" opens the thread list.
+  message it starts from; › or "All threads" opens the thread list. A phone has the name alone there: its ← in the bar above
+  goes back the same way (Ümit #46211), and ⋯ → **Threads…** opens the list.
 - **The top bar, large or small** (Ümit #44342): the line at the lower edge of the room's bar, or of the open thread's under it,
   is dragged up for one thin line and down for the large bars, by mouse or finger; with the keyboard ↑ and ↓ on it, and a
   double click makes it large. The thin line has the room › the thread, Call, Join or Hang up, and ⋯; with the width for them
@@ -316,8 +317,8 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   the thread. That ⋯ entry is its only place (Ümit #25702, #25942): no branch icon beside paragraphs or in the visible
   row. New thread's Where "A sub-thread of:" starts one on a whole thread. In the thread the start shows a bar "↳
   Name · 2 replies · 1 new · last @x 17:10", and its replies are not listed there. The bar opens it at
-  `#/c/<room>/t/<start>`, under "‹ Back to <thread's title> › Name ✎ · 2 replies · All threads" (on a phone without
-  "All threads"); "‹ Back to …" or Esc goes back to the thread, and the name's ✎ renames the sub-thread. Writing in it
+  `#/c/<room>/t/<start>`, under "‹ Back to <thread's title> › Name ✎ · 2 replies · All threads" (on a phone only
+  the name); "‹ Back to …", a phone's ← or Esc goes back to the thread, and the name's ✎ renames the sub-thread. Writing in it
   stays in it, new replies are counted per sub-thread, and the thread's bar in the room counts its sub-threads' new
   replies too. One level: a sub-thread has no sub-threads, so neither a thread's first message nor a message a
   sub-thread already starts below can start one.

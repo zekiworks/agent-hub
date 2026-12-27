@@ -158,7 +158,7 @@ for (const width of [1280, 1000, 390, 320]) {
       await menu.waitFor({ state: "detached", timeout: 3000 });
       expect(await page.evaluate(() => location.hash)).toBe(`#/c/${room}/t/${thread}`);
       // The room's name is the way back.
-      await page.getByRole("button", { name: /^Back to .*launch-planning/ }).click();
+      await page.locator(".bar-room").click();
       await page.waitForFunction((hash) => location.hash === hash, `#/c/${room}`);
       await page.goto(`${hub.url}/#/c/${other}`);
       await page.locator("#message-list").getByText("the other room").waitFor({ timeout: 5000 });
@@ -170,7 +170,7 @@ for (const width of [1280, 1000, 390, 320]) {
       await page.locator("#bar-thread .bar-title").waitFor({ timeout: 5000 });
       await drag(page, 40);
       expect(await small(page)).toBe(false);
-      await page.locator("#thread-crumb .thread-back").click({ trial: true, timeout: 3000 });
+      await page.locator("#back-btn, #thread-crumb .thread-back").filter({ visible: true }).click({ trial: true, timeout: 3000 });
       await shot(page, name("large", true));
       const crumb = (await page.locator("#thread-crumb").boundingBox())!;
       const line = (await grip(page).boundingBox())!;
