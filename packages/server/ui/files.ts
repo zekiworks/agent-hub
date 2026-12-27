@@ -14,6 +14,7 @@ import { sendFileButton, showToast } from "./forward";
 import { asksToFollow, forgetSeen, inSight, keepUp, whenSeen, type Showing } from "./follow";
 import { dateTime, dayKey, dayLabel, errorText, fullFormat, updateTime } from "./format";
 import { hooks } from "./hooks";
+import { guardFocus } from "./focus-guard";
 import { h } from "./html";
 import { setIcon, type IconName } from "./icons";
 import { canCopyImages, copyPicture, showCopied } from "./image-copy";
@@ -21,7 +22,7 @@ import { pagePicture, showPage } from "./page-picture";
 import { FILE_PART, setReplyTo } from "./composer";
 import { quietWhilePlaying } from "./quiet";
 import { startVoiceReply } from "./voice";
-import { dom, PHONE } from "./dom";
+import { dom, HANDHELD, PHONE } from "./dom";
 import { renderMarkdown } from "./markdown";
 import { closePane, openPane, refreshPane, registerExtension, registerMenuItems, savedState, saveState, whenStateRestored } from "./pane";
 import { speakFileButton } from "./speak";
@@ -475,6 +476,8 @@ export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, cl
             ? await csvTable(text, file.name, download, sourceToggle)
             : [h("pre", "doc-text", text)])
     );
+    // Not with a finger, whose first tap at the page the guard would cost; there a page takes no focus by itself.
+    if (kind === "html" && !HANDHELD) guardFocus(content.querySelector<HTMLIFrameElement>("iframe.doc-frame")!);
     // An HTML page's words are inside its sandboxed frame: it is not read aloud.
     if (kind !== "html") {
       const speak = speakFileButton(file.id, file.name, content, text);

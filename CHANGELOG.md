@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- On a computer, an HTML file you opened no longer takes the keyboard away from the message you are writing.
 - **The arrow out of a thread keeps you where the thread is.** From a thread opened by a notification or a link it took you to
   the newest message of the room, far down; now to the message the thread starts from.
 - **Copy and share what a page shows as a picture.** With an HTML file open, a chart or a table of results, the copy button now
