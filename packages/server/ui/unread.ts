@@ -1,7 +1,7 @@
 // Unread counts per conversation (from per-profile read markers), and which unread messages are for me.
 import { isJsonObject, taskOf, type Conversation, type Message, type MessagesResponse, type ReadMark } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
-import { chatClosed, dom, PHONE, roomBehind } from "./dom";
+import { chatClosed, dom, overChat, PHONE, roomBehind } from "./dom";
 import { hooks } from "./hooks";
 import { renderMessages } from "./render";
 import { renderSidebar } from "./sidebar";
@@ -79,7 +79,7 @@ for (const el of [dom.messageScroll, dom.messageList]) watch.observe(el);
 
 /** The conversation is open, not closed for a call's pictures nor, on a phone, left for the list of conversations (#39818), and the tab is visible. */
 const inView = (conversationId: string): boolean =>
-  isCurrent(conversationId) && !chatClosed() && !(PHONE.matches && roomBehind()) && document.visibilityState === "visible";
+  isCurrent(conversationId) && !chatClosed() && !overChat() && !(PHONE.matches && roomBehind()) && document.visibilityState === "visible";
 
 /** Its messages are in view, and so is a new one that comes. */
 export const viewingNow = (conversationId: string): boolean => inView(conversationId) && !notSeenYet(conversationId);

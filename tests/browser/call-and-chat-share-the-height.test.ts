@@ -942,7 +942,8 @@ callTest("in a very low window nothing covers the message box or Send, in a call
   expect(await inReach()).toEqual(alone);
   expect(await height(can, "#pane")).toBe(pane);
   expect(await can.page.locator(".search-input").isVisible()).toBe(true);
-  // Lower and lower: all of it, its tabs alone, nothing of it; three lines of messages as long as any of it shows.
+  // Lower and lower: all of it, its tabs alone, and at 450 px, where the room's bar and the message box get to be one line
+  // each (Ümit #43760), all of it again, then nothing of it; three lines of messages as long as any of it shows.
   const forms: string[] = [];
   for (let height = 640; height >= 400; height -= 10) {
     await can.page.setViewportSize({ width: 960, height });
@@ -955,7 +956,7 @@ callTest("in a very low window nothing covers the message box or Send, in a call
     await can.page.locator("#pane-close").click({ trial: true, timeout: 3000 });
     expect(await chat(can)).toBeGreaterThanOrEqual(86);
   }
-  expect(forms).toEqual(["whole", "tabs", "away"]);
+  expect(forms).toEqual(["whole", "tabs", "whole", "away"]);
   await can.page.setViewportSize({ width: 960, height: 640 });
   await frames(can);
 

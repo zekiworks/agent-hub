@@ -3,7 +3,7 @@
 // ☆ on a message saves it, ★ drops it. The bus keeps the list, so it is the same on every device.
 import type { Bookmark, Message } from "@agent-bus/protocol";
 import { postJson } from "./api";
-import { dom, PHONE } from "./dom";
+import { dom, PHONE, paneCovers } from "./dom";
 import { errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
 import { showActionsOnHover } from "./hoveractions";
@@ -51,8 +51,8 @@ export function bookmarkButton(message: Message): HTMLButtonElement {
 
 /** Phones: the list covers the conversation, so opening a message leaves it, with the way back (as the inbox does). */
 function open(seq: number): void {
-  if (PHONE.matches) {
-    dom.bookmarksReturn.hidden = false;
+  if (paneCovers()) {
+    dom.bookmarksReturn.hidden = !PHONE.matches;
     closePane();
   }
   void hooks.showMessage(seq);

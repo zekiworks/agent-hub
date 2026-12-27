@@ -77,7 +77,9 @@ edge drags (the conversation keeps at least 420 px), double-click resets. In a w
 conversation, 45% of the window high unless its top edge was dragged, and at most what the title bar, a call, the message box
 and three lines of messages leave (Ümit #43760). When a call leaves it under 160 px, the call becomes its low row; then the
 Workspace shrinks: to its head, to its tabs alone, and in a window too low for those (under about 440 px) it is away until the
-window is higher, so nothing ever covers the message box and Send (Codex #44067). On phones it is full screen, and the tabs scroll sideways.
+window is higher, so nothing ever covers the message box and Send (Codex #44067). Opened there, it is over the conversation
+until ✕, or until a message or another room is opened; what comes meanwhile stays unread. In a window up to 450 px high the
+room's bar and the message box are one line each. On phones it is full screen, and the tabs scroll sideways.
 
 ## One pane, tabs by context
 

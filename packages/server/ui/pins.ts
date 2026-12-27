@@ -7,7 +7,7 @@ import type { Checklist, Conversation, Message } from "@agent-bus/protocol";
 import { postJson } from "./api";
 import { checklistName, checklistOf, checklistProgress } from "./checklist";
 import { copyText } from "./copy-text";
-import { dom, PHONE } from "./dom";
+import { dom, paneCovers } from "./dom";
 import { errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
@@ -176,7 +176,7 @@ registerExtension({
       show.type = "button";
       show.addEventListener("click", () => {
         // On a phone the Workspace covers the conversation: it gives way to the message (as the inbox does).
-        if (PHONE.matches) closePane();
+        if (paneCovers()) closePane();
         void hooks.showMessage(pin.seq);
       });
       const buttons = h("div", "pinned-buttons");

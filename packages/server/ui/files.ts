@@ -23,7 +23,7 @@ import { pagePicture, showPage } from "./page-picture";
 import { FILE_PART, setReplyTo } from "./composer";
 import { quietWhilePlaying } from "./quiet";
 import { startVoiceReply } from "./voice";
-import { dom, HANDHELD, PHONE } from "./dom";
+import { dom, HANDHELD, paneCovers } from "./dom";
 import { renderMarkdown } from "./markdown";
 import { closePane, openPane, refreshPane, registerExtension, registerMenuItems, savedState, saveState, whenStateRestored } from "./pane";
 import { speakFileButton } from "./speak";
@@ -562,13 +562,13 @@ function viewIn(tab: FileTab, file: FileRef, message?: Message, page?: Published
     const reply = toolButton("reply", `Reply to ${file.name} (your reply quotes only this file)`);
     reply.dataset.label = "Reply";
     reply.addEventListener("click", () => {
-      if (PHONE.matches) closePane();
+      if (paneCovers()) closePane();
       setReplyTo(message, part);
     });
     const voice = toolButton("mic", `Record a voice reply to ${file.name}`);
     voice.dataset.label = "Voice reply";
     voice.addEventListener("click", () => {
-      if (PHONE.matches) closePane();
+      if (paneCovers()) closePane();
       startVoiceReply({ kind: "conversation", id: message.conversationId }, message, part);
     });
     visible.push(reply, voice, sendFileButton(file, message, true));

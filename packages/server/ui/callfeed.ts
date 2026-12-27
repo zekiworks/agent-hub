@@ -5,7 +5,7 @@
 // A line with a grip under it shares the height between the call and the chat (Ümit #43605), in three sizes: "row", the
 // chat fully open and the call one row of small pictures, name, time and buttons; "split", the line where it was left;
 // "tall", the chat closed.
-import { chatClosed, dom, followOn, PHONE, roomBehind } from "./dom";
+import { chatClosed, dom, followOn, overChat, PHONE, roomBehind } from "./dom";
 import { dragLine } from "./grip";
 import { h } from "./html";
 import { icon, setIcon } from "./icons";
@@ -350,10 +350,10 @@ export function chatNeeds(): number {
   const { callFeed: feed, callStrip: strip } = dom;
   if (feed.hidden || isFull()) return besides() + MESSAGES_PX;
   const beside = strip.offsetHeight + besides();
-  const { size, share } = kept[where];
+  const { share } = kept[where];
   if (!feed.classList.contains("sized")) return feed.offsetHeight + beside + MESSAGES_PX;
-  if (size === "tall") return LEAST_PX.video + beside;
-  if (share === undefined) return wanted + beside + MESSAGES_PX;
+  if (sizeNow === "tall") return LEAST_PX.video + beside;
+  if (!video || share === undefined) return wanted + beside + MESSAGES_PX;
   return Math.max((beside + MESSAGES_PX) / (1 - share), LEAST_PX.video / share);
 }
 
@@ -428,7 +428,7 @@ function measure(): { height: number; least: number; most: number; placeAt(heigh
 
 /** Whether the feed is on the screen, not behind the list of conversations or an open Workspace of a phone. */
 export function feedShown(): boolean {
-  return dom.callFeed.getClientRects().length > 0 && !(PHONE.matches && (roomBehind() || !dom.pane.hidden));
+  return dom.callFeed.getClientRects().length > 0 && !overChat() && !(PHONE.matches && (roomBehind() || !dom.pane.hidden));
 }
 
 /** Whether the last words written show in it: not in its row, nor where the height is short. */

@@ -178,6 +178,13 @@ export function roomBehind(): "list" | "workspace" | undefined {
 }
 /** The room's bar is one thin line, the open thread's name in it (bar.ts). */
 export const barSmall = (): boolean => dom.app.classList.contains("bar-small");
+/** The Workspace is in front of the conversation: always on a phone, and in a low window once opened there (pane.ts fitStack). */
+export const overChat = (): boolean => dom.app.classList.contains("ws-over");
+export const paneCovers = (): boolean => PHONE.matches || overChat();
+/** A low window that is no phone's: the bar and the message box are one line each there (styles.css; Ümit #43760). */
+export const LOW = window.matchMedia("(min-width: 641px) and (max-height: 450px)");
+/** The room's bar has no second line: what that says is in the name's tooltip and in ⋯ (render.ts, convmenu.ts). */
+export const barOneLine = (): boolean => barSmall() || LOW.matches;
 /** During a call its pictures have the messages' place (callfeed.ts; Ümit #43605): what comes meanwhile is not seen. */
 export const chatClosed = (): boolean => dom.chat.classList.contains("chat-closed");
 /**

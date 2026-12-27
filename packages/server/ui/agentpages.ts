@@ -6,7 +6,7 @@
 // clipboard writes are allowed for click-to-copy.
 import { extensionUrl, watchPageKey } from "./api";
 import { setReplyTo, showError } from "./composer";
-import { dom, PHONE } from "./dom";
+import { dom, paneCovers } from "./dom";
 import { h } from "./html";
 import { hooks } from "./hooks";
 import { isIconName } from "./icons";
@@ -117,7 +117,7 @@ window.addEventListener("message", (event) => {
   // Immediate: fetching an old message may take longer, but Home only needs to know this outer page has the bridge.
   sourceFrame.contentWindow?.postMessage({ type: "agent-bus:message-action-accepted", seq }, "*");
   const open = async () => {
-    if (PHONE.matches) closePane();
+    if (paneCovers()) closePane();
     if (data.type === "agent-bus:show-message") return hooks.showMessage(seq as number);
     try {
       const { message } = await fetchMessage(seq as number);

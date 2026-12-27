@@ -5,7 +5,7 @@ import { drawCallHere, fitCall } from "./calls";
 import { BRAND } from "./brand";
 import { setReplyTo, updateComposerState, type Answer } from "./composer";
 import { copyText } from "./copy-text";
-import { barSmall, dom, followOn, nearBottom, PHONE, restoreReadingPosition, stopSwipe, swiping, whenStill } from "./dom";
+import { barOneLine, dom, followOn, LOW, nearBottom, PHONE, restoreReadingPosition, stopSwipe, swiping, whenStill } from "./dom";
 import { dateTime, dayFormat, dayKey, errorText, fullFormat, nameList } from "./format";
 import { shareAllFilesButton } from "./file-share";
 import { changeButtons, deleteQuestion, editBox } from "./edit";
@@ -62,11 +62,12 @@ function setConvTitle(title: string, names: string): void {
   dom.convTitle.title = names;
 }
 
-/** The line under the title; the small bar has none: there it is in the title's tooltip, and in ⋯ (convmenu.ts). */
+/** The line under the title; without it (barOneLine) it is in the title's tooltip, and in ⋯ (convmenu.ts). */
 function setSubtitle(text: string): void {
   dom.convSubtitle.textContent = text;
-  if (barSmall() && text) dom.convTitle.title += `\n${text}`;
+  if (barOneLine() && text) dom.convTitle.title += `\n${text}`;
 }
+LOW.addEventListener("change", () => renderHeader());
 
 export function renderHeader(): void {
   const view = state.view;

@@ -8,7 +8,7 @@ import { awaitsTask, destinationPath, mayAlert, whereThreads, type Conversation,
 import { ApiError, postJson } from "./api";
 import { destinationText } from "./composer";
 import { copyText } from "./copy-text";
-import { dom, PHONE } from "./dom";
+import { dom, paneCovers, PHONE } from "./dom";
 import { errorText } from "./format";
 import { hooks } from "./hooks";
 import { h, tapOnTouchEnd } from "./html";
@@ -443,7 +443,7 @@ export function showAnswer(message: Message, conversation: Conversation, at?: De
   setIcon(voice, "mic", "Voice");
   voice.title = `Reply to @${message.from} with a voice message, without leaving this conversation (Send sends it)`;
   voice.addEventListener("click", () => {
-    if (PHONE.matches) closePane();
+    if (paneCovers()) closePane();
     startVoiceReply({ kind: "conversation", id: conversation.id }, message);
   });
   const listen = speakButton(message);

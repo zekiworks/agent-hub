@@ -9,7 +9,7 @@ import type { Message } from "@agent-bus/protocol";
 import { WORKSPACE_LAYOUT_KEY, WORKSPACE_STATE_KEY } from "./api";
 import { besides, chatNeeds, leastCall, MESSAGES_PX, onCallPlaced, squeezeCall } from "./callfeed";
 import { autosize } from "./composer";
-import { chatClosed, dom, headHeight, PHONE, roomBehind, STACKED } from "./dom";
+import { chatClosed, dom, headHeight, LOW, overChat, PHONE, roomBehind, STACKED } from "./dom";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { icon, isIconName, type IconName } from "./icons";
@@ -464,6 +464,9 @@ function activate(tab: Tab): void {
   setPhoneList(false, PHONE.matches && roomBehind() !== undefined);
   save();
   renderPane();
+  // Asked for, it shows also where there is no room for it under the conversation: over it, as on a phone.
+  over = true;
+  fitStack();
 }
 
 /**
@@ -508,7 +511,7 @@ export function toggleGlobal(id: string): void {
 
 /** Whether extension `id`'s tab is the one shown (its toolbar button is lit). */
 export function tabShown(id: string): boolean {
-  return open && !!active && active.ext === id;
+  return open && !!active && active.ext === id && !dom.app.classList.contains("ws-away");
 }
 
 /** I hide the Workspace (✕, Esc, Hide Workspace): what it covered is in view. */
@@ -1130,6 +1133,8 @@ function setHeight(px: number): void {
 
 /** With less, its line included, a call has no room for more than its buttons, and is its row. */
 const CALL_PX = 180;
+/** Opened where it has no room under the conversation, it may be over it. */
+let over = false;
 /** The call is low for the Workspace's sake. */
 let low = false;
 /** After the line under the call was moved: the Workspace grows no higher than it was, or it would take what the chat got. */
@@ -1139,17 +1144,26 @@ let held = Infinity;
  * Under the conversation the Workspace has at most what the title bar, the call, the message box and a few messages leave
  * (Ümit #43760: during a call she saw no messages and no box to write in). Is that too little, the call is its low row
  * first; only then the Workspace shrinks: down to its head, that to its tabs, and in a window too low for those too it is
- * away until there is room again, so that nothing covers Send (Codex #44067). Measured with the Workspace away for a moment.
+ * away until there is room again, so that nothing covers Send (Codex #44067); opened there, it is over the conversation
+ * until closed. Measured with the Workspace away for a moment.
  */
 function fitStack(): void {
+  const covered = overChat();
+  layStack();
+  // What it covered is in view.
+  if (covered && !overChat()) hooks.roomSeen();
+}
+
+function layStack(): void {
   const { app, chat, messageScroll: scroll, pane } = dom;
   const at = scroll.scrollTop;
-  const form = (name: "thin" | "away" | ""): void => {
-    app.classList.toggle("ws-thin", name === "thin");
-    app.classList.toggle("ws-away", name === "away");
+  const was = app.classList.contains("ws-away");
+  const form = (name: "thin" | "away" | "over" | ""): void => {
+    for (const each of ["thin", "away", "over"]) app.classList.toggle(`ws-${each}`, name === each);
   };
   if (!STACKED.matches || pane.hidden) {
     form("");
+    over = false;
     app.style.removeProperty("--ws-fit");
     low = false;
     squeezeCall(false);
@@ -1173,12 +1187,23 @@ function fitStack(): void {
     low = true;
   } else low = false;
   // A pixel or two under its head is rounding (the box dragged as tall as it goes).
-  if (height < tabs - 2) form("away");
+  // In a low window what is left would show nothing of it but its tabs.
+  const none = height < (LOW.matches ? MIN_HEIGHT : tabs - 2);
+  if (none) form(over ? "over" : "away");
   else if (height < head - 2) form("thin");
-  set(height < tabs - 2 ? 0 : Math.min(wanted, height));
+  if (!none) over = false;
+  set(none ? 0 : Math.min(wanted, height));
   squeezeCall(low);
+  if (was !== app.classList.contains("ws-away")) renderRail();
   // While the messages were higher for a moment, those near their end moved.
   if (scroll.scrollTop !== at) scroll.scrollTop = at;
+}
+
+/** Something is shown in the conversation: a Workspace over it is away. */
+export function uncoverChat(): void {
+  if (!over) return;
+  over = false;
+  fitStack();
 }
 
 /** After a change of the window, the Workspace or the call, which the message box may have to give way to. */
