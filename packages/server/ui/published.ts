@@ -13,7 +13,7 @@ import { forgetSeen, inSight, keepUp, whenSeen, type Showing } from "./follow";
 import { dateTime, errorText, fullFormat, updateTime } from "./format";
 import { fileView, followedInSight, followPublished, type FileView } from "./files";
 import { setReplyTo } from "./composer";
-import { PHONE } from "./dom";
+import { paneCovers } from "./dom";
 import { openForward, sendFileButton } from "./forward";
 import { hooks } from "./hooks";
 import { h } from "./html";
@@ -361,7 +361,7 @@ export function commentItem(comment: FileComment, play: ((ms: number) => void) |
       });
     const reply = actionButton("reply", "Reply to the comment (quotes it)");
     viaNotice(reply, "reply", (notice) => {
-      if (PHONE.matches) closePane();
+      if (paneCovers()) closePane();
       setReplyTo(notice);
     });
     tools.append(reply);
@@ -369,7 +369,7 @@ export function commentItem(comment: FileComment, play: ((ms: number) => void) |
     viaNotice(forward, "forward", (notice) => openForward(notice));
     const voice = actionButton("mic", "Record a voice reply to the comment");
     viaNotice(voice, "mic", (notice) => {
-      if (PHONE.matches) closePane();
+      if (paneCovers()) closePane();
       startVoiceReply({ kind: "conversation", id: on.conversationId }, notice);
     });
     more.append(forward, voice, speakFileButton(`comment-${on.path}`, `@${comment.from}'s comment`, text, comment.text), ownTaskButton(seq));

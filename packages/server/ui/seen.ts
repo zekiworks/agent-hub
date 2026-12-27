@@ -3,12 +3,12 @@
 // message is in the list shown and within its view. Only the page knows: another room, another thread or sub-thread,
 // a chain still in the room. The Hub holds a push back for one the page says it showed; the page's own notification
 // asks the same.
-import { chatClosed, dom, PHONE } from "./dom";
+import { chatClosed, dom, overChat, PHONE } from "./dom";
 import { shownMessage } from "./text";
 
 export function onScreen(seq: number): boolean {
   if (document.visibilityState !== "visible" || !document.hasFocus()) return false;
-  if (document.querySelector("dialog[open]") !== null || chatClosed()) return false;
+  if (document.querySelector("dialog[open]") !== null || chatClosed() || overChat()) return false;
   if (PHONE.matches && (!dom.pane.hidden || dom.app.classList.contains("phone-list"))) return false;
   const shown = shownMessage(seq);
   if (!shown) return false;

@@ -6,7 +6,7 @@
 // #20094): best matches first, the matched words marked.
 import { matchText, searchQuery, type Conversation, type Message, type ReadResponse, type SearchMatch } from "@agent-bus/protocol";
 import { api } from "./api";
-import { dom, PHONE } from "./dom";
+import { dom, PHONE, paneCovers } from "./dom";
 import { dateTime, errorText } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
@@ -102,8 +102,8 @@ function ranked(q: string): Message[] {
 
 /** Phones: the Workspace covers the conversation, so opening a match leaves it, with the way back. */
 function leave(): void {
-  if (!PHONE.matches) return;
-  dom.searchReturn.hidden = false;
+  if (!paneCovers()) return;
+  dom.searchReturn.hidden = !PHONE.matches;
   closePane();
 }
 

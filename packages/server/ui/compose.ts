@@ -3,7 +3,7 @@
 // outside the website (gpudash opened on its own). The person reads it, finishes it and presses Send.
 import { RETURN_KEY } from "./api";
 import { autosize, updateComposerState } from "./composer";
-import { dom, PHONE } from "./dom";
+import { dom, paneCovers } from "./dom";
 import { saveDraft } from "./drafts";
 import { closePane } from "./pane";
 import { navigate, viewHash } from "./routing";
@@ -51,7 +51,7 @@ window.addEventListener("message", (event) => {
   if (!fromPane || data?.type !== "agent-bus:compose" || typeof data.to !== "string" || typeof data.text !== "string") return;
   const view = dmView(data.to.trim().replace(/^@/, "").toLowerCase());
   if (!view || data.text.length > MAX_COMPOSE_CHARS) return;
-  if (PHONE.matches) closePane(); // on phones the pane covers the box
+  if (paneCovers()) closePane(); // on phones the pane covers the box
   prefill(view, data.text);
 });
 

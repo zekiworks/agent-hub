@@ -4159,6 +4159,7 @@ button:disabled {
   font-size: 14px;
 }
 .thread-crumb {
+  container: crumb / inline-size;
   display: flex;
   align-items: baseline;
   gap: 8px;
@@ -4258,6 +4259,14 @@ button.thread-sep:focus-visible {
   }
   .thread-crumb .thread-meta,
   .thread-crumb .thread-all,
+  .thread-back-to {
+    display: none;
+  }
+}
+/* So too in a chat as narrow on a computer, where the ✎ lay over the count. */
+@container crumb (max-width: 480px) {
+  .thread-meta,
+  .thread-all,
   .thread-back-to {
     display: none;
   }
@@ -7229,6 +7238,17 @@ ul.md-list ul.md-list { list-style: circle; }
     visibility: hidden;
     overflow: hidden;
   }
+  /* Opened there: over the conversation, as on a phone, with its ✕ (Ümit #43760). */
+  .app.with-pane.ws-over .pane {
+    grid-area: main;
+    border-top: 0;
+  }
+  .app.with-pane.ws-over :is(.main, .ws-label, .ws-resize) {
+    visibility: hidden;
+  }
+  .app.with-pane.ws-over .ws-label {
+    display: none;
+  }
 
   .app.with-pane .ws-resize {
     top: -6px;
@@ -8780,6 +8800,101 @@ ul.md-list ul.md-list { list-style: circle; }
     margin: 0;
     border: 0;
     border-radius: 0;
+  }
+}
+
+/* A low window: the room's bar and the message box are one line each, so that the messages keep theirs, in a call too
+   (Ümit #43760). What the bar's second line says is in the name's tooltip. */
+@media (min-width: 641px) and (max-height: 450px) {
+  .conv-header,
+  .conv-header:has(#pane-btn:not([hidden])) {
+    min-height: 0;
+    padding: 3px 12px;
+  }
+  .conv-bar {
+    flex-wrap: nowrap;
+    min-height: 40px;
+  }
+  .conv-header :is(.conv-subtitle, .conv-under, .subgroups-panel) {
+    display: none;
+  }
+  .conv-title:not(.expanded) {
+    -webkit-line-clamp: 1;
+    overflow-wrap: normal;
+    word-break: break-all;
+  }
+  .conv-bar .icon-btn:not(.nav-btn) {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  #pane-btn {
+    left: calc(12px + min(var(--column), 100% - 24px) - 40px);
+    width: 40px;
+  }
+  .app.with-pane #pane-btn {
+    left: calc(100% - 12px - 40px);
+  }
+  .conv-bar:has(> #pane-btn:not([hidden])) {
+    padding-right: 48px;
+  }
+  .ws-tab-label {
+    display: none;
+  }
+  .ws-tab-arrow {
+    font-size: 14px;
+  }
+  .chat {
+    margin: 0 12px;
+    border-width: 0 1px;
+    border-radius: 0;
+  }
+  .message-scroll {
+    padding-block: 4px;
+  }
+  /* The buttons beside the text; it grows as one writes. */
+  .composer {
+    padding: 0 8px 6px;
+  }
+  .composer-grip {
+    height: 16px;
+    margin: -4px 0 0;
+  }
+  .composer-input-wrap {
+    flex-flow: row wrap;
+    align-items: flex-end;
+  }
+  .composer-input-wrap > :is(textarea, .voice-rec) {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+  }
+  .composer textarea {
+    padding: 9px 6px;
+  }
+  .composer-input-wrap.into-box.recording > textarea {
+    flex-basis: 100%;
+  }
+  .composer-tools {
+    display: contents;
+  }
+  .composer-tools .tools-spacer {
+    display: none;
+  }
+  #attach-btn {
+    order: -1;
+  }
+  .composer-tools > button {
+    order: 1;
+  }
+  .composer-tools :is(.icon-btn, .send-btn) {
+    min-width: 40px;
+    height: 40px;
+  }
+}
+/* There and narrow, the name needs the place of Back and Forward, which the browser has too. */
+@media (min-width: 641px) and (max-width: 900px) and (max-height: 450px) {
+  .nav-btns {
+    display: none;
   }
 }
 

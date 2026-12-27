@@ -6,7 +6,7 @@
 import type { Checklist, ChecklistItem } from "@agent-bus/protocol";
 import { postJson, SESSION_KEY } from "./api";
 import { setItemReply } from "./composer";
-import { PHONE } from "./dom";
+import { paneCovers } from "./dom";
 import { errorText, relativeTime } from "./format";
 import { h } from "./html";
 import { renderMarkdown } from "./markdown";
@@ -29,7 +29,7 @@ function inline(text: string): Node[] {
  */
 function replyToItem(conversationId: string, item: string): void {
   // On a phone the Workspace covers the conversation: it gives way to the message box.
-  if (PHONE.matches) closePane();
+  if (paneCovers()) closePane();
   if (isCurrent(conversationId)) {
     setItemReply(conversationId, item);
     return;

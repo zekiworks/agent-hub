@@ -7,7 +7,7 @@ import { askText, closeWindowButton } from "./dialogs";
 import { launcherItems } from "./agentpages";
 import { bugMenuItems } from "./bugs";
 import { chooseVoice } from "./agentvoice";
-import { barSmall, dom, PHONE } from "./dom";
+import { barOneLine, dom, PHONE } from "./dom";
 import { errorText } from "./format";
 import { h } from "./html";
 import { loadState } from "./loading";
@@ -354,8 +354,8 @@ function openNameMenu(): void {
     return b;
   };
   // What the small bar leaves out (bar.ts; Ümit #44342).
-  const parent = barSmall() && conv.parentId ? state.conversations.get(conv.parentId) : undefined;
-  if (barSmall() && dom.convSubtitle.textContent) menu.append(h("p", "entry-menu-note", dom.convSubtitle.textContent));
+  const parent = barOneLine() && conv.parentId ? state.conversations.get(conv.parentId) : undefined;
+  if (barOneLine() && dom.convSubtitle.textContent) menu.append(h("p", "entry-menu-note", dom.convSubtitle.textContent));
   if (parent) item(`Parent: ${conversationTitle(parent)}`, () => navigate({ kind: "conversation", id: parent.id }));
   const agent = directAgent(conv);
   if (agent) item("Rename agent…", () => void renameAgent(agent));

@@ -11,7 +11,7 @@ import { bugPageStale, bugsChanged, linkedBugsStale } from "./bugs";
 import { historyChanged, historyStale } from "./history";
 import { tabsChanged } from "./tabs";
 import { hideError, moveStaged, resetComposerHeight, setReplyTo, showError, updateComposerState } from "./composer";
-import { dom, holdInView, jumpToLatest, nearBottom, ownMoves, PHONE, restoreReadingPosition, roomBehind, showInView } from "./dom";
+import { dom, holdInView, jumpToLatest, nearBottom, ownMoves, paneCovers, PHONE, restoreReadingPosition, roomBehind, showInView } from "./dom";
 import { rememberAddress, restoreAddress, takeDraftLink } from "./compose";
 import { loadDraft } from "./drafts";
 import { linkedFile, setHubAddresses } from "./file-link";
@@ -59,7 +59,7 @@ import { renderSidebar } from "./sidebar";
 import { connectViewer, setLinkStatus } from "./socket";
 import { draftConversation, isCurrent, mergeMessages, participantDisplayName, state, type View } from "./state";
 import { flashMessage, fetchMessage, forgetFetched, selectMessage, shownMessage } from "./text";
-import { closePane, enterPlace, refreshPane, restoreState } from "./pane";
+import { closePane, enterPlace, refreshPane, restoreState, uncoverChat } from "./pane";
 import { clearAnswersFor } from "./toast";
 import { loadReadMarkers, markRead, markViewed, notSeenYet, readMarksChanged, readSince, refreshUnread } from "./unread";
 
@@ -197,6 +197,7 @@ function applyView(view: View, behind?: "list" | "workspace"): void {
       else restoreReadingPosition(at);
     }
   }
+  if (changed) uncoverChat();
   if (resolved.kind === "conversation" && notSeenYet(resolved.id)) roomSeen();
 }
 
@@ -340,7 +341,7 @@ hooks.roomSeen = roomSeen;
  * sight, behind the Workspace, and seemed just to vanish (Ümit #23956).
  */
 async function showMessage(seq: number): Promise<void> {
-  if (PHONE.matches) closePane();
+  if (paneCovers()) closePane();
   const here = shownMessage(seq);
   if (here) {
     roomInView();

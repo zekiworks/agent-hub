@@ -3,7 +3,7 @@
 // conversation. Read from the bus (GET /api/sent), so it is the same on every device, and drawn again when I send one.
 import type { Message, ReadResponse } from "@agent-bus/protocol";
 import { api } from "./api";
-import { PHONE } from "./dom";
+import { paneCovers } from "./dom";
 import { errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
 import { showActionsOnHover } from "./hoveractions";
@@ -16,7 +16,7 @@ const SHOWN = 20;
 
 /** Phones: the list covers the conversation, so opening a message closes it (as Bookmarks does). */
 function open(seq: number): void {
-  if (PHONE.matches) closePane();
+  if (paneCovers()) closePane();
   void hooks.showMessage(seq);
 }
 

@@ -7,7 +7,7 @@
 import type { ApprovalEvidenceStatus, CommitReview, Conversation, Message, NeedsResponse, OwnTask, PermissionDetail, ReviewStanding, Task, TasksResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { setReplyTo } from "./composer";
-import { dom, PHONE } from "./dom";
+import { dom, PHONE, paneCovers } from "./dom";
 import { dateTime, errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
@@ -502,8 +502,8 @@ function markShownRead(): void {
  * conversation shows "Back to your inbox" (#10107); the inbox keeps its part of the page, so it returns where it was.
  */
 function leaveForMessage(): void {
-  if (!PHONE.matches) return;
-  dom.inboxReturn.hidden = false;
+  if (!paneCovers()) return;
+  dom.inboxReturn.hidden = !PHONE.matches;
   closePane();
 }
 
