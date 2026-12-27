@@ -17,6 +17,9 @@ function typing(): boolean {
   return el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !["checkbox", "radio", "button", "submit", "range", "file"].includes(el.type));
 }
 
+/** The field in a window that was last brought into sight above the keyboard, and how high the view was then. */
+let fitted: { field?: Element | null; height?: number } = {};
+
 function fitViewport(): void {
   if (!viewport) return;
   // Turned to its side a phone may be wider than one (Codex #41591): nothing of the keyboard's stays behind.
@@ -34,8 +37,11 @@ function fitViewport(): void {
   // strip (Ümit #13794: about five lines were left between header and message box).
   keyboardUp(keyboard);
   if (!keyboard && !zoomed && window.scrollY !== 0) window.scrollTo(0, 0);
-  // A window over the page has just become shorter: the field written in stays in it.
-  if (keyboard && document.activeElement?.closest("dialog")) document.activeElement.scrollIntoView({ block: "nearest" });
+  // A window over the page has just become shorter: the field written in stays in it. Only then: this runs again and
+  // again, and took back every scroll in the window, the one to a picture just pasted too (Codex #45351).
+  const field = keyboard ? document.activeElement?.closest("dialog") && document.activeElement : null;
+  if (field && (field !== fitted.field || viewport.height !== fitted.height)) field.scrollIntoView({ block: "nearest" });
+  fitted = { field, height: viewport.height };
   // A message box dragged tall keeps within the space there is now (codex-ui #11237).
   autosize();
   if (stick) scrollToBottom();

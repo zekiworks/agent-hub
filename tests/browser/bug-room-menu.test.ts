@@ -87,8 +87,8 @@ browserTest("a Hub without bugs, and direct messages, have neither in ⋯", asyn
   }
 }, 40_000);
 
-browserTest("on a phone with its keyboard up, a picture pasted into the New bug form is in sight, not behind the bar with Create (Ümit #45325)", async () => {
-  const { page, context, errors } = await openSite(hub, { phone: true, width: 390, height: 430, hash: `#/c/${shop}` });
+for (const [width, above] of [[390, 430], [320, 330]] as const) browserTest(`on a phone ${width} px wide with its keyboard up, a picture pasted into the New bug form is in sight, not behind the bar with Create (Ümit #45325)`, async () => {
+  const { page, context, errors } = await openSite(hub, { phone: true, width, height: 800, hash: `#/c/${shop}` });
   try {
     await openMenu(page);
     await page.getByRole("menuitem", { name: "New bug…" }).click();
@@ -96,6 +96,11 @@ browserTest("on a phone with its keyboard up, a picture pasted into the New bug 
     await form.waitFor({ timeout: 5000 });
     await description(page).fill("The cart is empty after signing in");
     await description(page).focus();
+    await page.evaluate((height) => {
+      Object.defineProperty(visualViewport!, "height", { configurable: true, get: () => height });
+      visualViewport!.dispatchEvent(new Event("resize"));
+    }, above);
+    await page.locator("html.keyboard-up").waitFor({ timeout: 5000 });
     for (const count of [1, 2]) {
       await description(page).evaluate(async (box) => {
         const canvas = Object.assign(document.createElement("canvas"), { width: 390, height: 844 });
@@ -106,6 +111,9 @@ browserTest("on a phone with its keyboard up, a picture pasted into the New bug 
       });
       const file = form.locator(".new-thread-files li").nth(count - 1);
       await file.locator("img").evaluate((img: HTMLImageElement) => img.decode());
+      // It stays there when the page fits itself above the keyboard once more (Codex #45351).
+      await page.evaluate(() => void visualViewport!.dispatchEvent(new Event("scroll")));
+      await Bun.sleep(300);
       if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pasted-${count}.png` });
       const [at, bar, dialog] = [(await file.boundingBox())!, (await form.locator(".bug-form-row").boundingBox())!, (await page.getByRole("dialog").boundingBox())!];
       expect([count, at.height > 30, at.y >= dialog.y, at.y + at.height <= bar.y]).toEqual([count, true, true, true]);
