@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A published page can be filled from JSON files published beside it.** The page names them in its head and gets what is in
+  them, and again whenever one changes, while it stays open as you have it: what you filtered, sorted or unfolded stays. A
+  script or an agent then replaces only the data (docs/right-pane.md, "Pages that update by themselves").
 - On a computer, an HTML file you opened no longer takes the keyboard away from the message you are writing.
 - **The arrow out of a thread keeps you where the thread is.** From a thread opened by a notification or a link it took you to
   the newest message of the room, far down; now to the message the thread starts from.

@@ -331,7 +331,9 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     "op=publish with update=true, `name`, `files` (the one new file, of the same kind) and `to` or `message_id` for the " +
     "conversation replaces the file of the newest version, if you published it, without a message or a new version; a " +
     "web page with `<meta name=\"agent-hub-follow\" content=\"latest\">` in its head then changes by itself where it is " +
-    "open. op=comment with `message_id` (or " +
+    "open. Better for results that change often: publish them as a JSON file of its own, name it in the page's head with " +
+    "`<meta name=\"agent-hub-data\" content=\"<published name>\">`, and update only that; the open page gets each new edition as a " +
+    "message `{type: \"agent-hub:data\", name, data}` and does not start again (docs/right-pane.md). op=comment with `message_id` (or " +
     "`to`) for the conversation, `name` and `message` comments on that name's latest version; @system tells its " +
     "publisher (`published> …`). Any shared file (the website's Files): op=comment with `message_id` (the message that " +
     "shared it; `value` = the file's name when it shared several) and `message`, no `name`; @system tells the agent " +

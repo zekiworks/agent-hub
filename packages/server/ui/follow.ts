@@ -21,11 +21,14 @@ const LOAD_MS = 10_000;
 
 const after = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
-/** Whether page `text` asks for it: `<meta name="agent-hub-follow" content="latest">` in its head. Parsed, never run. */
-export function asksToFollow(text: string): boolean {
+/** What each `<meta name="…" content="…">` of that `name` in the head of page `text` says. Parsed, never run. */
+export function metasOf(text: string, name: string): string[] {
   const { head } = new DOMParser().parseFromString(text, "text/html");
-  return [...head.querySelectorAll("meta")].some((meta) => meta.name.toLowerCase() === "agent-hub-follow" && meta.content.trim().toLowerCase() === "latest");
+  return [...head.querySelectorAll("meta")].filter((meta) => meta.name.toLowerCase() === name).map((meta) => meta.content.trim());
 }
+
+/** Whether page `text` asks for it: `<meta name="agent-hub-follow" content="latest">` in its head. */
+export const asksToFollow = (text: string): boolean => metasOf(text, "agent-hub-follow").some((content) => content.toLowerCase() === "latest");
 
 /** Whether `element` can be seen now (or by scrolling), in a browser tab that is. */
 export function inSight(element: HTMLElement): boolean {

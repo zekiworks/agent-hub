@@ -18,6 +18,7 @@ import { guardFocus } from "./focus-guard";
 import { h } from "./html";
 import { setIcon, type IconName } from "./icons";
 import { canCopyImages, copyPicture, showCopied } from "./image-copy";
+import { feedPage } from "./page-data";
 import { pagePicture, showPage } from "./page-picture";
 import { FILE_PART, setReplyTo } from "./composer";
 import { quietWhilePlaying } from "./quiet";
@@ -591,13 +592,13 @@ function viewIn(tab: FileTab, file: FileRef, message?: Message, page?: Published
     saveState(keptAs(tab.view), undefined);
     refreshPane("file");
   };
-  const opened: Opened = { file, message, page, seq, ...fileView(file, visible, seq, close, newer, version?.id) };
+  const room = message?.conversationId ?? page?.conversationId ?? (tab.view.kind === "conversation" ? tab.view.id : undefined);
+  const opened: Opened = { file, message, page, seq, ...feedPage(fileView(file, visible, seq, close, newer, version?.id), file, room) };
   void opened.loaded.then(
     async (text) => {
       if (text === undefined || !asksToFollow(text)) return;
       // Opened from its message, it follows too if it is the newest version of a name there: whoever opened an older one
       // wanted that one.
-      const room = message?.conversationId ?? (tab.view.kind === "conversation" ? tab.view.id : undefined);
       const shown = page && version ? { page, version } : room === undefined ? undefined : await newestWith(room, file.id);
       if (!shown) return;
       const line = h("span", "doc-follows");
@@ -1021,7 +1022,7 @@ registerExtension({
         source.addEventListener("click", () => void hooks.showMessage(item.seq));
         const visible = [source, publishButton(item, conversationId)];
         if (state.me) visible.splice(1, 0, sendFileButton(item.file, { seq: item.seq, conversationId }, true));
-        const view = fileView(item.file, visible, item.seq).element;
+        const view = feedPage(fileView(item.file, visible, item.seq), item.file, conversationId).element;
         const media = view.querySelector<HTMLMediaElement>("video, audio");
         // Its comments and a box for one (Ümit #25020), under the file; "at 0:03" plays the file shown above from there.
         const comments = h("ol", "pub-comments");
