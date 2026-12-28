@@ -19,7 +19,7 @@ test("in front in the last 5 minutes or in a call is online, in the last hour aw
   } as unknown as BusContext;
   const presence = new Presence(ctx, (person) => talking.has(person));
   const start = last.maya!;
-  const at = (minutes: number) => (JSON.parse(presence.frame(start + minutes * MINUTE)) as Extract<ViewerServerFrame, { type: "presence" }>).people;
+  const at = (minutes: number) => (JSON.parse(presence.frame("bob", (presence as unknown as { people(now: number): object }).people(start + minutes * MINUTE) as never)) as Extract<ViewerServerFrame, { type: "presence" }>).people;
   try {
     expect(at(4.9)).toEqual({ maya: { state: "online" }, bob: { state: "offline" } });
     expect(at(5).maya).toEqual({ state: "away", since: start });
@@ -40,20 +40,32 @@ test("whoever switches it off is left out for others, also as when they last wro
   const ws = new WebSocket(`${hub.url.replace("http", "ws")}/ws/viewer`);
   ws.onopen = () => ws.send(JSON.stringify({ type: "auth", session: hub.session("maya") }));
   ws.onmessage = ({ data }) => void frames.push(JSON.parse(String(data)));
-  const people = () => frames.filter((f) => f.type === "presence").at(-1)?.people;
+  const last = () => frames.filter((f) => f.type === "presence").at(-1);
+  const people = () => last()?.people;
   const until = async (done: () => boolean) => {
     for (const end = Date.now() + 5000; !done(); await Bun.sleep(10)) if (Date.now() > end) throw new Error(JSON.stringify(frames.slice(-3)));
   };
-  const seen = async () => {
+  const bob = async () => {
     const { participants } = (await (await fetch(`${hub.url}/api/state`, { headers: hub.as("maya") })).json()) as { participants: Participant[] };
-    return participants.find((p) => p.id === "bob")!.lastSeenAt;
+    return participants.find((p) => p.id === "bob")!;
   };
   await post(hub, "/api/messages", "bob", { from: "bob", to: "@maya", text: "hello" });
   await until(() => people()?.bob !== undefined);
-  expect(await seen()).toBeGreaterThan(0);
+  expect((await bob()).lastSeenAt).toBeGreaterThan(0);
+  const told = frames.length;
   await post(hub, "/api/settings", "bob", { from: "bob", key: "showPresence", value: false });
   await until(() => people() !== undefined && !("bob" in people()!));
   expect(people()!.maya).toBeDefined();
-  expect(await seen()).toBe(0);
+  expect(last()!.shown).toBe(true);
+  // Nor does anything else say that he switched something just now (antigravity-benchmark #47260).
+  expect(frames.slice(told).map((f) => f.type)).toEqual(["presence"]);
+  expect((await bob()).lastSeenAt).toBe(0);
+  expect((await bob()).settings).not.toHaveProperty("showPresence");
+  // His own pages are told what it stands on, each time they connect too (Codex #47259).
+  const own = new WebSocket(`${hub.url.replace("http", "ws")}/ws/viewer`);
+  own.onopen = () => own.send(JSON.stringify({ type: "auth", session: hub.session("bob") }));
+  own.onmessage = ({ data }) => void frames.push(JSON.parse(String(data)));
+  await until(() => last()!.shown === false);
+  own.close();
   ws.close();
 });

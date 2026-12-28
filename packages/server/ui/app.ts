@@ -508,7 +508,7 @@ function handleFrame(frame: ViewerServerFrame): void {
       publishedChanged(frame.conversationId);
       break;
     case "presence":
-      presenceChanged(frame.people);
+      presenceChanged(frame.people, frame.shown);
       break;
     case "conversations":
       // Members, notifications or a project's settings changed somewhere: who reads which linked bug may have too.

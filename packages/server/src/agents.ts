@@ -268,7 +268,7 @@ export function socketHandlers(ctx: BusContext, calls: Calls): AgentSockets {
         data.agentKey = frame.agentKey;
       }
       hub.addViewer(ws);
-      if (human !== undefined && ctx.presence) ws.send(ctx.presence.frame());
+      if (human !== undefined && ctx.presence) ws.send(ctx.presence.frame(human));
       return;
     }
     if (frame.type === "ping") return sendFrame(ws, { type: "pong", id: typeof frame.id === "number" && Number.isSafeInteger(frame.id) ? frame.id : 0 });
@@ -420,7 +420,7 @@ export async function handleAgentTokens(ctx: BusContext, sockets: AgentSockets, 
 }
 
 /** POST /api/settings {from, key, value}: a person's own settings. */
-export async function postSetting(ctx: BusContext, req: Request): Promise<{ participant: Participant } | NotifyFromResponse> {
+export async function postSetting(ctx: BusContext, req: Request): Promise<{ participant: Participant } | NotifyFromResponse | { showPresence: boolean }> {
   const body = await readJsonObject(req);
   const participant = typeof body.from === "string" ? ctx.db.getParticipant(body.from.trim().toLowerCase()) : null;
   if (!participant) throw new HttpError(400, "from must be a participant id; settings are per participant");
@@ -457,8 +457,11 @@ export async function postSetting(ctx: BusContext, req: Request): Promise<{ part
     // Threads on or off for this person in every browser (Ümit #28999).
     settings = { ...participant.settings, threads: body.value };
   } else if (body.key === "showPresence" && typeof body.value === "boolean") {
-    // Whether others see when this person is here (Ümit #47189).
-    settings = { ...participant.settings, showPresence: body.value };
+    // Whether others see when this person is here (Ümit #47189): their dot goes from every open page now, and nobody else
+    // hears that a setting changed (antigravity-benchmark #47260).
+    ctx.db.setSettings(participant.id, { ...participant.settings, showPresence: body.value });
+    ctx.presence?.check();
+    return { showPresence: body.value };
   } else if (body.key === "bugForm" && isJsonObject(body.value)) {
     // What the Bugs form filed in and assigned to last (Can #31580), and per place how the last bug there was set up
     // (Can #33012); db.ts's parseBugForm keeps what is well formed.
@@ -487,8 +490,6 @@ export async function postSetting(ctx: BusContext, req: Request): Promise<{ part
   ctx.db.setSettings(participant.id, settings);
   ctx.hub.broadcastParticipants();
   if (needsChanged) ctx.hub.needsChanged(participant.id);
-  // Switched off: gone from every open page now.
-  if (body.key === "showPresence") ctx.presence?.check();
   return { participant: redactActivity([ctx.hub.toParticipant({ ...participant, settings })])[0]! };
 }
 

@@ -2,6 +2,7 @@
 import { isJsonObject, ownCallTimes, type ViewerClientFrame, type ViewerServerFrame } from "@agent-bus/protocol";
 import { SESSION_KEY } from "./api";
 import { dom } from "./dom";
+import { presenceChanged } from "./presence";
 
 const RECONNECT_MIN_MS = 1000;
 const RECONNECT_MAX_MS = 15000;
@@ -43,6 +44,8 @@ function connect(): void {
   const ws = new WebSocket(url);
   socket = ws;
   setLinkStatus("connecting", everConnected ? "reconnecting…" : "connecting…");
+  // Who was here says nothing any more, until the Hub says it anew (Codex #47259).
+  presenceChanged({});
 
   ws.addEventListener("open", () => {
     // The browser cannot send the session as a header here; the first frame signs in.
@@ -76,6 +79,7 @@ function connect(): void {
   ws.addEventListener("close", () => {
     if (socket !== ws) return;
     socket = null;
+    presenceChanged({});
     setLinkStatus("offline", `offline — retrying in ${Math.round(reconnectDelay / 1000)}s`);
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;

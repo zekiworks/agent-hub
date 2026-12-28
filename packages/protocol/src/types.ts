@@ -53,7 +53,10 @@ export interface AgentSettings {
    * #29001). Absent: what this browser had, else off.
    */
   threads?: boolean;
-  /** People: whether other people see when they are here (PersonPresence; Ümit #47189). Absent means on. */
+  /**
+   * People: whether other people see when they are here (PersonPresence; Ümit #47189). Absent means on. Theirs alone, like
+   * `notifyFrom`: only their own pages are told (frame "presence").
+   */
   showPresence?: boolean;
   /**
    * People: what the Bugs form last filed a bug in (a project or room) and assigned it to (Can #31580), offered again
@@ -1130,9 +1133,9 @@ export type ViewerServerFrame =
   | { type: "message"; message: Message; conversation: Conversation; actor?: string; where?: DeliveryWhere; following?: true }
   /**
    * Who of the people is here, all of them each time, to people's pages only (not to agents). Whoever does not show it
-   * (AgentSettings.showPresence) is left out, which is not the same as offline.
+   * (AgentSettings.showPresence) is left out, which is not the same as offline. `shown`: whether the page's own person does.
    */
-  | { type: "presence"; people: Record<string, PersonPresence> }
+  | { type: "presence"; people: Record<string, PersonPresence>; shown: boolean }
   /** Conversations changed (members, notifications, a project's settings): refetch GET /api/state. */
   | { type: "conversations" }
   /** A conversation's checklist changed (GET /api/conversations/:id/checklist has it). */

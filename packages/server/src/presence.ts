@@ -38,20 +38,26 @@ export class Presence {
     return { state: now - at < this.awayMs ? "away" : "offline", since: at };
   }
 
-  frame(now = Date.now()): string {
-    const people: Record<string, PersonPresence> = {};
-    for (const person of this.ctx.hub.people()) {
-      if (this.ctx.db.getParticipant(person)?.settings.showPresence !== false) people[person] = this.of(person, now);
-    }
-    return JSON.stringify({ type: "presence", people } satisfies ViewerServerFrame);
+  private people(now = Date.now()): Record<string, PersonPresence> {
+    return Object.fromEntries(this.ctx.hub.people().flatMap((person) => (this.shows(person) ? [[person, this.of(person, now)]] : [])));
   }
 
-  /** Tells people's pages if anything is different since they were last told. */
+  private shows(person: string): boolean {
+    return this.ctx.db.getParticipant(person)?.settings.showPresence !== false;
+  }
+
+  /** What `person`'s pages are told. */
+  frame(person: string, people = this.people()): string {
+    return JSON.stringify({ type: "presence", people, shown: this.shows(person) } satisfies ViewerServerFrame);
+  }
+
+  /** Tells people's pages if anything is different since they were last told; whose switch changed is in or out of it. */
   check(): void {
-    const frame = this.frame();
-    if (frame === this.told) return;
-    this.told = frame;
-    this.ctx.hub.tellPeople(frame);
+    const people = this.people();
+    const now = JSON.stringify(people);
+    if (now === this.told) return;
+    this.told = now;
+    this.ctx.hub.tellPeople((person) => this.frame(person, people));
   }
 
   stop(): void {

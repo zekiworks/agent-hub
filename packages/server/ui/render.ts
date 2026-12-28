@@ -343,9 +343,13 @@ export function renderMessages(changed: "all" | "messages" = "all"): void {
   let skip = inThread ? Math.min(undrawn.get(key)!, Math.max(0, shown.length - DRAWN)) : 0;
   if (skip > 0 && drawnView === key) {
     // One of those left out was moved or deleted: what is drawn stays drawn (Codex #47233).
-    const drawn = new Set([...dom.messageList.querySelectorAll<HTMLElement>(":scope > .msg[data-seq]")].map((row) => Number(row.dataset.seq)));
-    const first = shown.findIndex((m) => drawn.has(m.seq));
-    if (first >= 0) skip = Math.min(skip, first);
+    // By the first row still here, as a sub-thread at the bottom goes back up when it loses its replies (#47260).
+    for (const row of dom.messageList.querySelectorAll<HTMLElement>(":scope > .msg[data-seq]")) {
+      const at = shown.findIndex((m) => m.seq === Number(row.dataset.seq));
+      if (at < 0) continue;
+      skip = Math.min(skip, at);
+      break;
+    }
   }
   if (inThread) undrawn.set(key, skip);
   dom.loadEarlier.hidden = inThread ? skip === 0 : !cache.hasEarlier;
