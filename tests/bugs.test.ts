@@ -137,6 +137,10 @@ test("an agent a person @mentions in a new bug's description is woken, whoever t
   // With its assignee, each once; and nobody for a name in the title alone, or in code.
   expect(await wake("carol", `@${beta.id} saw this too, @${alpha.id}.`, { assignees: [alpha.id], title: "Seen twice" })).toEqual([alpha.id, beta.id].toSorted());
   expect(await wake("carol", `The page writes \`@${beta.id}\` twice.`, { assignees: [alpha.id], title: `Name of @${beta.id}` })).toEqual([alpha.id]);
+  // The form sends a bug's title as its text when there is no description; the same words written there twice are one.
+  const title = `Everyone is woken by @all, and @${beta.id}`;
+  expect(await wake("carol", title, { assignees: [alpha.id], title, titleOnly: true })).toEqual([alpha.id]);
+  expect(await wake("carol", title, { assignees: [alpha.id], title })).toEqual([alpha.id, beta.id, gamma.id].toSorted());
   const { message } = await alpha.connection.write({ to: "@@web" }, `@${beta.id} may know why.`, { task: { type: "bug", assignees: [], title: "By an agent" } } as never);
   expect(message.wake).toEqual([]);
 });

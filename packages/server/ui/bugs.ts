@@ -2473,10 +2473,11 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = "", f
         return;
       }
       const titleText = title.value.replace(/\s+/g, " ").trim();
+      const described = text.value.trim() !== "";
       const posted = await postJson<PostMessageResponse>("/api/messages", {
         from: state.me,
         conversationId: where.id,
-        text: text.value.trim() ? text.value : titleText,
+        text: described ? text.value : titleText,
         fileIds: await files.upload(),
         task: {
           type: "bug",
@@ -2486,6 +2487,7 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = "", f
           priority: priority.value,
           title: titleText,
           ...(title.dataset.generated && title.dataset.generated === title.value ? { titleBy: "model" } : {}),
+          ...(described ? {} : { titleOnly: true }),
         },
       });
       const seq = posted.message.seq;

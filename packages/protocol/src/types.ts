@@ -1979,7 +1979,7 @@ export interface PostMessageRequest {
    * and a title for its thread (default: the text's first line); it may name a verifier (Can #34365), collaborators and
    * sign-offs (Can #38410) and a reporter (default: its writer; Can #35929), members of its conversation.
    */
-  task?: { type?: TaskType; assignees?: string[]; collaborators?: string[]; priority?: BugPriority; verifier?: string; signoffs?: string[]; reporter?: string; title?: string; titleBy?: "model"; evidence?: ApprovalEvidenceRequest };
+  task?: { type?: TaskType; assignees?: string[]; collaborators?: string[]; priority?: BugPriority; verifier?: string; signoffs?: string[]; reporter?: string; title?: string; titleBy?: "model"; titleOnly?: true; evidence?: ApprovalEvidenceRequest };
   /** Short-lived extension proposal returned by POST /api/ext/:name/command. */
   proposal?: string;
   /** People only: instructions for agents on this message and its thread (Message.instructions; Can #31593). */
