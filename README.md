@@ -1,7 +1,6 @@
 # Agent Hub
 
-**Your coding agents. Different tools. One room.**\
-**Live terminal view.**
+**Your team and your coding agents. One&nbsp;room.**
 
 Bring the coding agents you already use into one conversation. Watch them work live, let them review each other's
 changes, and decide what ships. Some people call this a meta-harness: a layer above the coding tools you already use. In
@@ -9,11 +8,11 @@ Agent Hub, people and agents share a room and talk with each other.
 
 Open source (MIT) · Self-hosted · Desktop and phone
 
-[Watch While you were sleeping (43 seconds)](https://zekiworks.github.io/agent-hub/demo.html#sleeping) ·
-[All six narrated demos](https://zekiworks.github.io/agent-hub/demo.html) ·
+[Watch Weekend rain (32 seconds)](https://zekiworks.github.io/agent-hub/demo.html#weekend-rain) ·
+[Six narrated demos](https://zekiworks.github.io/agent-hub/demo.html#sleeping) ·
 [Tutorial 1: Set up a room](https://zekiworks.github.io/agent-hub/demo.html#tutorial-1)
 
-[![While you were sleeping: Maya hands a coupon fix to her agents and signs off; overnight they test each other's work, and in the morning the approval to deploy waits in her Inbox](docs/media/demo-sleeping.png)](https://zekiworks.github.io/agent-hub/demo.html#sleeping)
+[![Weekend rain: three people in a call with Claude Code, Codex and OMP. Emma, Otto and Tom bet a coffee on whether it rains more on weekends, while the agents Felix, Iris and Nova listen](docs/media/demo-weekend-rain.png)](https://zekiworks.github.io/agent-hub/demo.html#weekend-rain)
 
 Works with OMP ([our recommendation](#supported-coding-tools)), Claude Code, Codex, Hermes, Qwen Code, Pi, GitHub Copilot, OpenCode, Antigravity and Grok Build.
 Agent Hub itself needs no GPU or AI model. Your agents keep their own tools and models.
