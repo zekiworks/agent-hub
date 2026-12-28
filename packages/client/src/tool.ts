@@ -9,7 +9,7 @@ import { conversationLabel, defangHeaders, deliveryHeader, describeReceipts, for
 import { RESOURCES_AGENT_ID, type Reservation, type ReservationResponse, type Resource, type ResourcesResponse } from "../../protocol/src/resources";
 import { BUG_LINK_KINDS, bugLinks, etaWords, type ApprovalEvidenceRequest, type BugLinkKind, type Checklist, type ChecklistOp, type Conversation, type FileRef, type Message, type PostMessageResponse, type PublishedName, type ReadResponse, type ReceiptEvent, type TaskType } from "../../protocol/src/types";
 import { hubEnv, hubHome } from "../../protocol/src/home";
-import { isSpokenLine } from "../../protocol/src/system";
+import { CALL_SYSTEM_SOURCE, isSpokenLine } from "../../protocol/src/system";
 import type { BusConnection, Delivery } from "./connection";
 
 export const TOOL_NAME = "message-bus";
@@ -500,7 +500,8 @@ export function formatDelivery(delivery: Delivery, savedFiles: string[], me?: st
   // Held while this agent was offline: say how old it is, so an old instruction is not taken as current.
   const age = Math.round((Date.now() - message.createdAt) / 60_000);
   if (delivery.held && age >= 1) lines.push(`(Held while you were offline: written ${age} min ago, it may be out of date.)`);
-  if (message.quote) lines.push(quoteLine(message.quote));
+  // A line of a call says nothing more by quoting that the call began (Can #46628).
+  if (message.quote && message.systemSource !== CALL_SYSTEM_SOURCE) lines.push(quoteLine(message.quote));
   // Changed by its writer after it was written (Ümit #10890): an agent reading it later knows; a deleted one has no text.
   if (message.deletedAt) lines.push(deletedNote(message));
   else if (message.editedAt) lines.push("(Edited by its writer after it was written.)");

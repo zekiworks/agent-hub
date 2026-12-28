@@ -1029,6 +1029,9 @@ hooks.shownInCall = (message) => {
   return ofMyCall(message) && wordsShown();
 };
 
+/** The end of what someone goes on saying: their line grows (call-text.ts), its place in the feed does not. */
+const lastWords = (text: string): string => (text.length <= 160 ? text : `…${text.slice(text.indexOf(" ", text.length - 160))}`);
+
 /** `message` came, or changed: a line of my call shows in the feed. */
 export function callWords(message: Message): void {
   const thread = now.call?.thread;
@@ -1040,7 +1043,7 @@ export function callWords(message: Message): void {
   if (message.deletedAt || !mine) words = kept;
   else {
     const [, who = "", text = ""] = spoken ? (/🎙 ([^:]+): (.*)$/su.exec(message.text) ?? []) : ["", message.from, plainText(message.text)];
-    words = [...kept, { seq: message.seq, who: participantDisplayName(who), text }].sort((a, b) => a.seq - b.seq).slice(-WORDS);
+    words = [...kept, { seq: message.seq, who: participantDisplayName(who), text: lastWords(text) }].sort((a, b) => a.seq - b.seq).slice(-WORDS);
   }
   draw();
 }

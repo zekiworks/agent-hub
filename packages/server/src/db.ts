@@ -3478,6 +3478,11 @@ export class BusDatabase {
     return row ? (this.withReceipts([row])[0] ?? null) : null;
   }
 
+  /** What someone went on saying in a call joins their line `seq` (call-text.ts): written by the Hub, not an edit of theirs. */
+  setSpoken(seq: number, text: string): void {
+    this.db.query("UPDATE messages SET text = ?2 WHERE seq = ?1 AND deleted_at IS NULL").run(seq, text);
+  }
+
   /** Its writer changes message `seq`'s text (Ümit #10890). Callers check who may. */
   editMessage(seq: number, text: string, now = Date.now()): void {
     this.db.query("UPDATE messages SET text = ?2, edited_at = ?3 WHERE seq = ?1 AND deleted_at IS NULL").run(seq, text, now);
