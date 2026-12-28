@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Training the typing suggestions finishes again.** `agent-hub train-suggestions` stopped after the training, before it
+  could test the new model, when the base model's folder held a subfolder, as after a complete download.
 - **Seven new backgrounds for calls: a cabin with a fireplace, a wall with ivy, a city from a high window, a green room
   with candles, a spaceship over Mars, shelves full of books, and a whiteboard.** They are among the choices behind the Background button and in Settings.
 - **Hair looks better before a background in calls.** The person is cut out by a finer network, on the device's graphics
