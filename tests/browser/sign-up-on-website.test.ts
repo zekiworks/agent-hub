@@ -207,6 +207,7 @@ browserTest("Settings opened while the page still loads says so and fills in by 
   await settings.locator(".sign-up-setting input:enabled").waitFor({ timeout: 10_000 });
   await settings.getByRole("heading", { name: "Who may notify me" }).waitFor({ timeout: 5_000 });
   expect(await settings.getByText("Loading…").count()).toBe(0);
+  expect(await admin.page.evaluate(() => document.activeElement?.classList.contains("dialog-x"))).toBe(true);
   expect(admin.errors).toEqual([]);
 }, 60_000);
 
