@@ -74,7 +74,7 @@ function render(): void {
     micModeSetting(),
     notificationsSetting(),
     notifyFromSetting(),
-    presenceSetting(me?.settings.showPresence),
+    presenceSetting(),
     decisionModelsSetting(me?.settings.needsInbox),
     // Who writes voice messages out, only where the Hub has speech-to-text: without it the models named here never run
     // (1.2.2 new-user pass), and the recording stays audio.
@@ -101,10 +101,11 @@ function render(): void {
 }
 
 /** Whether the others see when I am here (Ümit #47189), the same in every browser. */
-function presenceSetting(current: boolean | undefined): HTMLElement {
+function presenceSetting(): HTMLElement {
   const box = h("input");
   box.type = "checkbox";
-  box.checked = current !== false;
+  box.id = "show-presence";
+  box.checked = state.presenceShown;
   const note = h("p", "dialog-hint", "");
   note.hidden = true;
   box.addEventListener("change", async () => {
@@ -113,7 +114,7 @@ function presenceSetting(current: boolean | undefined): HTMLElement {
       await postJson("/api/settings", { from: state.me, key: "showPresence", value: box.checked });
       note.hidden = true;
     } catch (error) {
-      box.checked = !box.checked;
+      box.checked = state.presenceShown;
       note.textContent = errorText(error);
       note.hidden = false;
     } finally {
@@ -126,7 +127,7 @@ function presenceSetting(current: boolean | undefined): HTMLElement {
   section.append(
     h("h3", "", "Online, away or offline"),
     label,
-    h("p", "dialog-hint", "People see a dot before your name: online while you had Agent Hub in front of you in the last 5 minutes, or are in a call; away in the hour after that; then offline, with when you were last here. Off: they see none of it. The same on all your devices."),
+    h("p", "dialog-hint", "People see a dot before your name: online while you had Agent Hub in front of you in the last 5 minutes, or are in a call; away in the hour after that; then offline, with when you were last here. Off: they see none of it, but still who has read a message and who is in a room's call. The same on all your devices."),
     note
   );
   return section;

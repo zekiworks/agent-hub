@@ -350,15 +350,16 @@ export class Hub {
   toParticipant(record: ParticipantRecord): Participant {
     const connections = record.kind === "agent" ? (this.agentSockets.get(record.id)?.size ?? 0) : 0;
     const connectionError = record.kind === "agent" ? this.connectionError(record.id) : undefined;
-    // Everyone gets everyone's settings; whom a person keeps quiet is theirs alone (Can #38941).
-    const { notifyFrom: _, ...settings } = record.settings;
+    // Everyone gets everyone's settings; whom a person keeps quiet (Can #38941) and whether they show when they are here
+    // (Ümit #47189) are theirs alone.
+    const { notifyFrom: _, showPresence, ...settings } = record.settings;
     const participant: Participant = {
       id: record.id,
       kind: record.kind,
       online: connections > 0 && connectionError === undefined,
       connections,
       // A person's is when they last wrote, in a DM too: not told of who does not show when they are here (Ümit #47189).
-      lastSeenAt: record.kind === "human" && settings.showPresence === false ? 0 : record.lastSeenAt,
+      lastSeenAt: record.kind === "human" && showPresence === false ? 0 : record.lastSeenAt,
       settings,
     };
     if (record.id === SYSTEM_AGENT_ID) {
@@ -674,9 +675,9 @@ export class Hub {
     return [...this.humans];
   }
 
-  /** `frame` to every signed-in person's open pages; not to agents that watch. */
-  tellPeople(frame: string): void {
-    for (const ws of this.viewers) if (ws.data.kind === "viewer" && ws.data.human !== undefined) ws.send(frame);
+  /** To every signed-in person's open pages the frame for them; not to agents that watch. */
+  tellPeople(frame: (person: string) => string): void {
+    for (const ws of this.viewers) if (ws.data.kind === "viewer" && ws.data.human !== undefined) ws.send(frame(ws.data.human));
   }
 
   /** The voice call `human` is in and who calls them (set by server.ts from calls.ts). */

@@ -2,6 +2,7 @@
 // list, among members, in the @ menu and over their DM, where it is said in words too. Who does not show it has none.
 import { afterAll, expect } from "bun:test";
 import type { ViewerServerFrame } from "@agent-bus/protocol";
+import type { WebSocketRoute } from "playwright-core";
 import { browserTest, openSite } from "../support/browser";
 import { post, startHub } from "../support/hub";
 
@@ -79,9 +80,29 @@ browserTest("people's dots follow as they come, leave and stay away, in words ov
     const again = await openSite(hub, { human: "bob" });
     await says("Online");
     await again.page.locator("#settings-btn").click();
+    const other = await openSite(hub, { human: "bob" });
+    const links: WebSocketRoute[] = [];
+    let cut = false;
+    await other.page.routeWebSocket(/\/ws\/viewer/, (ws) => {
+      if (cut) return void ws.close();
+      ws.connectToServer();
+      links.push(ws);
+    });
+    await other.page.reload();
+    await other.page.locator("#settings-btn").click();
+    const switchThere = other.page.getByRole("checkbox", { name: "Show others when I'm online" });
+    expect(await switchThere.isChecked()).toBe(true);
     await again.page.getByRole("checkbox", { name: "Show others when I'm online" }).uncheck();
     await page.waitForFunction(() => document.querySelector("#conv-presence")!.textContent === "" && [...document.querySelectorAll('[data-presence="bob"]')].every((d) => d.classList.contains("dot-hidden") && !d.getAttribute("aria-label")), undefined, { timeout: 5_000 });
     await shot("hidden");
+    // Settings open on his other device follow, and say so after a reconnect as well (Codex #47259).
+    await other.page.waitForFunction(() => !document.querySelector<HTMLInputElement>("#show-presence")!.checked, undefined, { timeout: 5_000 });
+    // Without a connection nobody is said to be here.
+    const maya = other.page.locator('#people-list [data-presence="maya"]');
+    await maya.and(other.page.locator(".dot-on, .dot-away, .dot-off")).waitFor({ timeout: 5_000 });
+    cut = true;
+    await links.at(-1)!.close();
+    await maya.and(other.page.locator(".dot-hidden")).waitFor({ state: "attached", timeout: 5_000 });
     const told = frames.length;
     expect(frames.at(-1)).not.toContain("bob");
     await again.page.mouse.move(200, 200);
@@ -89,8 +110,12 @@ browserTest("people's dots follow as they come, leave and stay away, in words ov
     expect(frames.slice(told - 1).some((f) => f.includes("bob"))).toBe(false);
     await again.page.getByRole("checkbox", { name: "Show others when I'm online" }).check();
     await page.waitForFunction(() => document.querySelector("#conv-presence")!.textContent !== "", undefined, { timeout: 5_000 });
-    expect([...errors, ...again.errors]).toEqual([]);
+    cut = false;
+    await other.page.waitForFunction(() => document.querySelector<HTMLInputElement>("#show-presence")!.checked, undefined, { timeout: 20_000 });
+    expect(await maya.getAttribute("class")).not.toContain("dot-hidden");
+    expect([...errors, ...again.errors, ...other.errors]).toEqual([]);
     await again.context.close();
+    await other.context.close();
   } finally {
     ws.close();
     await context.close();

@@ -57,6 +57,15 @@ browserTest("a long thread opens with its newest messages; the earlier ones come
     await row(late.seq).waitFor({ timeout: 5_000 });
     expect(await rows()).toBe(151);
 
+    // An early one becomes a sub-thread, listed where its reply is, and goes back up when that is moved away: not all between
+    // is drawn for it (antigravity-benchmark #47260).
+    await post(hub, `/api/messages/${seqs[100]}/title`, "bob", { from: "bob", title: "Aside", sub: true });
+    const answer = await say({ text: "a reply below it", replyToSeq: seqs[100] });
+    await row(seqs[100]!).waitFor({ timeout: 5_000 });
+    await post(hub, `/api/messages/${answer.seq}/move`, "bob", { from: "bob", intoThread: other.seq });
+    await row(seqs[100]!).waitFor({ state: "detached", timeout: 5_000 });
+    expect(await rows()).toBeLessThan(160);
+
     // The quote of an early one goes there.
     expect(await row(seqs[40]!).count()).toBe(0);
     // While the messages still glide after a swipe too, when nothing else is drawn (antigravity-benchmark #47234).

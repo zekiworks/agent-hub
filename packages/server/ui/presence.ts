@@ -19,7 +19,9 @@ export function presenceWords(person: string, now = Date.now()): string {
   }
   const at = timeFormat.format(it.since);
   if (dayKey(it.since) === dayKey(now)) return `Last seen at ${at}`;
-  if (dayKey(it.since) === dayKey(now - 24 * 3600_000)) return `Last seen yesterday at ${at}`;
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (dayKey(it.since) === dayKey(yesterday.getTime())) return `Last seen yesterday at ${at}`;
   return `Last seen on ${dayFormat.format(it.since)}`;
 }
 
@@ -63,8 +65,12 @@ function drawAll(): void {
   for (const line of document.querySelectorAll<HTMLElement>("[data-presence-words]")) drawWords(line);
 }
 
-export function presenceChanged(people: Record<string, PersonPresence>): void {
+/** `shown`: my own switch, which stands in the open Settings of my other devices too (Codex #47259). */
+export function presenceChanged(people: Record<string, PersonPresence>, shown = state.presenceShown): void {
   state.presence = people;
+  state.presenceShown = shown;
+  const box = document.querySelector<HTMLInputElement>("#show-presence");
+  if (box) box.checked = shown;
   drawAll();
 }
 

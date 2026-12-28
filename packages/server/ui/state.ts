@@ -56,6 +56,8 @@ export const state = {
   humans: [] as string[],
   /** Who of the people is here, as far as they show it (presence.ts). */
   presence: {} as Record<string, PersonPresence>,
+  /** Whether the others see mine. */
+  presenceShown: true,
   participants: [] as Participant[],
   conversations: new Map<string, Conversation>(),
   /** My own bookmarks (Can #11065), newest first: the bus keeps them, only I see them. */
