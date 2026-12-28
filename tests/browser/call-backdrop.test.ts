@@ -244,6 +244,88 @@ browserTest("in a dark room the person stays in front of the wallpaper, an empty
   }
 }, 60_000);
 
+browserTest("the finer cut-out takes over in a call once it is ready, and when it falls silent the plain one goes on, without the room (Can #46849)", async () => {
+  const [can, umit] = [await open("can"), await open("umit")];
+  try {
+    // A stand-in, ready after a while: the whole picture is a person, 15 times, and then not a word. Playwright does not
+    // see what a worker's worker asks for, so its address changes.
+    const standIn = `let left = 15; onmessage = ({ data }) => {
+      if ("upright" in data) setTimeout(() => postMessage({ width: 512, height: 320 }), 1500);
+      else if (left-- > 0) postMessage({ person: new Float32Array(512 * 320).fill(1) });
+    }`;
+    await can.context.route("**/backdrop-worker.js", async (route) => {
+      const response = await route.fetch();
+      const parts = (await response.text()).split('"/fine-worker.js"');
+      expect(parts.length).toBe(2);
+      await route.fulfill({ response, body: parts.join(JSON.stringify(`data:text/javascript,${encodeURIComponent(standIn)}`)) });
+    });
+    await button(can.page, "Call umit").click({ timeout: 10_000 });
+    await button(umit.page, "Join").click({ timeout: 10_000 });
+    await button(can.page, "Camera on").click({ timeout: 10_000 });
+    await umit.page.locator(".call-picture:not(.blank)", { hasText: "can" }).waitFor({ timeout: 10_000 });
+    await Bun.sleep(500);
+    const room = (await seenBy(umit.page)).at(-1)!.slice(0, 6);
+    await button(can.page, "Background").click();
+    await can.page.getByRole("menuitemradio", { name: "Plain, with a leaf" }).click();
+    await Bun.sleep(700);
+    await seenBy(umit.page);
+    const seen: boolean[] = [];
+    for (const by = Date.now() + 15_000; Date.now() < by && !(seen.includes(true) && seen.slice(seen.lastIndexOf(true)).length > 10); await Bun.sleep(100))
+      seen.push(...(await seenBy(umit.page)).map((now) => apart(now.slice(0, 6), room) < 30));
+    // Hidden, then as the stand-in said, then hidden again, with no picture between that says otherwise.
+    expect(seen.filter((now, i) => now !== seen[i - 1])).toEqual([false, true, false]);
+    expect(await button(can.page, "Camera off").isVisible()).toBe(true);
+    expect([...can.errors, ...umit.errors]).toEqual([]);
+  } finally {
+    await can.context.close();
+    await umit.context.close();
+  }
+}, 60_000);
+
+browserTest("the finer cut-out finds the person in wide and in upright pictures, and steps aside where it is slow (Can #46849)", async () => {
+  // Without a graphics chip Chrome calculates it itself, slowly.
+  const browser = await chromium.launch({ executablePath: chromePath, args: ["--enable-unsafe-swiftshader"] });
+  try {
+    const page = await browser.newPage();
+    const ask = (upright: boolean) =>
+      page.evaluate(
+        async ([photo, upright]) => {
+          const image = new Image();
+          image.src = photo;
+          await image.decode();
+          const [width, height] = upright ? [320, 512] : [512, 320];
+          const pen = Object.assign(document.createElement("canvas"), { width, height }).getContext("2d")!;
+          pen.drawImage(image, 0, 0, width, height);
+          const { data } = pen.getImageData(0, 0, width, height);
+          const worker = new Worker("/fine-worker.js", { type: "module" });
+          const said = <T>() => new Promise<T | string>((resolve) => ((worker.onmessage = (event) => resolve(event.data)), (worker.onerror = (event) => resolve(event.message))));
+          worker.postMessage({ upright });
+          const ready = await said<{ width: number; height: number }>();
+          if (typeof ready === "string") return ready;
+          worker.postMessage({ rgb: Float32Array.from({ length: width * height * 3 }, (_, i) => data[Math.floor(i / 3) * 4 + (i % 3)]! / 255) });
+          const answer = await said<{ person: Float32Array }>();
+          worker.terminate();
+          if (typeof answer === "string") return answer;
+          // Her face, the wall beside her shoulder, and the rocket, as places of the 320 × 240 photo.
+          return [ready.width, ready.height, ...[[140, 80], [63, 130], [260, 98]].map(([x, y]) => Math.round(answer.person[Math.floor((y! / 240) * height) * width + Math.floor((x! / 320) * width)]! * 10) / 10)];
+        },
+        [photo, upright] as const
+      );
+    await page.goto(`${hub.url}/auth`);
+    expect(await ask(false)).toMatch(/ms for a picture are too many/);
+    await page.route("**/fine-worker.js", async (route) => {
+      const response = await route.fetch();
+      const body = await response.text();
+      expect(body.split("MOST_MS = 40").length).toBe(2);
+      await route.fulfill({ response, body: body.replace("MOST_MS = 40", "MOST_MS = 1e6") });
+    });
+    expect(await ask(false)).toEqual([512, 320, 1, 0, 0]);
+    expect(await ask(true)).toEqual([320, 512, 1, 0, 0]);
+  } finally {
+    await browser.close();
+  }
+}, 120_000);
+
 browserTest("sharing a screen beside a camera with a backdrop shows both, both moving, and never the room: as it starts and stops, in a hidden page, with another backdrop, or when that is late (Ümit #43556)", async () => {
   const [can, umit] = [await open("ada"), await open("bora")];
   const { page } = can;

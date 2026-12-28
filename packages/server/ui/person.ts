@@ -16,7 +16,9 @@ export interface PersonFinder {
   height: number;
   width: number;
   /** `rgb`: width × height pixels of three values from 0 to 1. Gives how surely each is the person, 0 to 1, until the next call. */
-  find(rgb: Float32Array): Float32Array;
+  find(rgb: Float32Array): Float32Array | Promise<Float32Array>;
+  /** It gives how much of each pixel is the person instead, as at hair (fine.ts). */
+  fine?: true;
 }
 
 export function personFinder(file: ArrayBuffer): PersonFinder {

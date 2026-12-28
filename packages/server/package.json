@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@agent-bus/protocol": "workspace:*",
-    "@noble/hashes": "2.5.1"
+    "@noble/hashes": "2.5.1",
+    "longpipe": "0.0.29"
   }
 }
