@@ -5,7 +5,7 @@
 //
 // While one person goes on, what they say joins their line (Can #46628: a line per pause, each with its name, filled the
 // page). The page shows it grow; the agents get it once, whole: when someone else speaks, something is written in the
-// thread, it is an agent's turn, or they have been quiet for a while.
+// thread, it is an agent's turn, or they have been quiet for a while. A listening agent gets what was said with its turn.
 //
 // A line wakes nobody, unless an agent of the room was named in it ("mention codex …"): ten minutes of talk would
 // otherwise start dozens of turns. The room's agents read the lines at their next turn.
@@ -15,7 +15,7 @@
 // have it answer half a thought. It answers in the thread or, mostly, not at all. These turns do not count toward the
 // room's wake budget (people started them, and what an agent writes starts none): their own cap is one per agent every
 // `turnMs`, for MAX_CALL_AGENTS agents.
-import { CALL_SYSTEM_SOURCE, SYSTEM_AGENT_ID, callTitle, conversationLabel, spokenLine, titledName, type Conversation, type Participant } from "@agent-bus/protocol";
+import { CALL_SYSTEM_SOURCE, SYSTEM_AGENT_ID, callTitle, conversationLabel, spokenLine, titledName, type Conversation, type Message, type Participant } from "@agent-bus/protocol";
 import { CALL_FRAME, CALL_RATE } from "./call-audio";
 import type { BusContext } from "./context";
 import { speechToText } from "./files";
@@ -183,7 +183,7 @@ export class CallText {
   private stopped = false;
   private readonly began = Date.now();
   /** The agents listening: the newest line each had a turn for, and since when it hears (connected; undefined while not). */
-  private readonly listening = new Map<string, { line: number; since: number | undefined }>();
+  private readonly listening = new Map<string, { line: number; since: number | undefined; /** Finished lines it gets with its next turn. */ owed: number[] }>();
   /** Each agent's last turn, kept when it is unticked: ticked again it waits as long (Codex #40771). */
   private readonly turnAt = new Map<string, number>();
   private turns: ReturnType<typeof setInterval> | undefined;
@@ -251,12 +251,14 @@ export class CallText {
   listen(agents: readonly string[], by?: string): void {
     const came = agents.filter((id) => !this.listening.has(id));
     const went = [...this.listening.keys()].filter((id) => !agents.includes(id));
+    if (went.length > 0) this.finish();
     for (const id of went) {
+      this.pay(id);
       this.listening.delete(id);
       this.named.delete(id);
       this.answered(id);
     }
-    for (const id of came) this.listening.set(id, { line: this.newest.seq, since: Date.now() });
+    for (const id of came) this.listening.set(id, { line: this.newest.seq, since: Date.now(), owed: [] });
     const names = (ids: readonly string[]): string => ids.map((id) => `@${id}`).join(" and ");
     // How to answer, each turn's delivery says to the agent itself (client tool.ts, replyFooter).
     if (came.length > 0) this.say(`👂 ${names(came)} ${came.length === 1 ? "is" : "are"} listening${by ? `, asked by ${by}` : ""}.`);
@@ -293,8 +295,11 @@ export class CallText {
     // it reads it later as the room's other agents do (Codex #40771).
     for (const [agent, had] of this.listening) {
       const hears = conversation.members.includes(agent) && conversation.notify?.[agent] !== "none" && hub.deliveryTargets(agent).length > 0;
-      if (hears) had.since ??= now;
-      else {
+      if (hears && had.since === undefined) {
+        // What was said while it was away stays a line of its own.
+        this.finish();
+        had.since = now;
+      } else if (!hears) {
         had.since = undefined;
         this.named.delete(agent);
       }
@@ -308,8 +313,8 @@ export class CallText {
       const { seq, began, words } = asked?.line ?? this.newest;
       const apart = asked?.line && asked.byName ? Math.min(ASKED_TURN_MS, this.waits.turnMs ?? TURN_MS) : (this.waits.turnMs ?? TURN_MS);
       if (seq <= had.line || had.since === undefined || began < had.since || now - (this.turnAt.get(agent) ?? 0) < apart) continue;
-      // It has all that was said before its turn; the line it is woken for once, not first without the turn.
-      this.finish(seq === this.open?.seq ? agent : undefined);
+      this.finish();
+      this.pay(agent, seq);
       const message = db.getMessage(seq);
       if (!message || message.deletedAt || message.conversationId !== this.room) continue;
       // The lines after its question it has too: they came quietly.
@@ -338,7 +343,11 @@ export class CallText {
     clearInterval(this.turns);
     for (const said of this.said.values()) said.end();
     const minutes = Math.max(1, Math.round((Date.now() - this.began) / 60_000));
-    return (this.queue = this.queue.then(() => void this.say(`The call ended after ${minutes} minute${minutes === 1 ? "" : "s"}.`)));
+    return (this.queue = this.queue.then(() => {
+      this.finish();
+      for (const agent of this.listening.keys()) this.pay(agent);
+      this.say(`The call ended after ${minutes} minute${minutes === 1 ? "" : "s"}.`);
+    }));
   }
 
   stop(): void {
@@ -453,15 +462,35 @@ export class CallText {
     return open.seq;
   }
 
-  /** Nothing joins the open line any more: the agents get it, whole; `except` gets it with its turn. */
-  private finish(except?: string): void {
+  /** Nothing joins the open line any more: the agents get it, whole. */
+  private finish(): void {
     const { open } = this;
     if (!open) return;
     this.open = undefined;
     clearTimeout(open.ends);
     const { db, hub } = this.ctx;
     const [line, conversation] = [db.getMessage(open.seq), db.getConversation(this.room)];
-    if (line && !line.deletedAt && conversation && line.conversationId === this.room) hub.handToAgents(line, conversation, except);
+    if (line && !line.deletedAt && conversation && line.conversationId === this.room) this.hand(line, conversation);
+    else hub.unfinished.delete(open.seq);
+  }
+
+  /** Line `message` to the room's agents; those listening get it with their turn, not once before and once with it. */
+  private hand(message: Message, conversation: Conversation): void {
+    for (const had of this.listening.values()) had.owed.push(message.seq);
+    this.ctx.hub.handToAgents(message, conversation, (id) => !this.listening.has(id));
+  }
+
+  /** Listening `agent` gets the lines it has not had, but `turn`, for which it is woken now. */
+  private pay(agent: string, turn?: number): void {
+    const had = this.listening.get(agent);
+    if (!had) return;
+    const { db, hub } = this.ctx;
+    for (const seq of had.owed.splice(0)) {
+      const [message, conversation] = [db.getMessage(seq), db.getConversation(this.room)];
+      // Away meanwhile, it had them on coming back.
+      if (seq === turn || !message || message.deletedAt || !conversation || message.conversationId !== this.room || message.receipts.find((r) => r.to === agent)?.deliveredAt !== null) continue;
+      hub.handToAgents(message, conversation, (id) => id === agent);
+    }
   }
 
   /** `speaker`: a line of theirs that wakes nobody, which their next words may join. */
@@ -492,10 +521,12 @@ export class CallText {
       return { message, spent: owe(this.ctx, conversation, spent, message, SYSTEM_AGENT_ID) };
     })();
     const place = db.getConversation(conversation.id) ?? conversation;
-    if (speaker !== undefined && wake.length === 0) {
-      this.open = { seq: message.seq, person: speaker, text, ends: setTimeout(() => this.finish(), this.waits.joinMs ?? JOIN_MS) };
+    if (speaker === undefined) hub.publishMessage(message, place);
+    else {
       hub.publishUnfinished(message, place);
-    } else hub.publishMessage(message, place);
+      if (wake.length > 0) this.hand(message, place);
+      else this.open = { seq: message.seq, person: speaker, text, ends: setTimeout(() => this.finish(), this.waits.joinMs ?? JOIN_MS) };
+    }
     noticeHeld(this.ctx, conversation, spent, message.seq);
     return message.seq;
   }

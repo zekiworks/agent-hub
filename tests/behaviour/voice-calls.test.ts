@@ -879,6 +879,56 @@ test("what one person goes on saying is one line, which the agents get once and 
   }
 }, 40_000);
 
+test("an agent back in the middle of a line gets it only when it is whole, also after the Hub's restart; two listening get it once each, with their turn (Codex #46655)", async () => {
+  const { phones, room, got, id, agents, close } = await listeners(["can", "umit"], { calls: { joinMs: 60_000, pauseMs: 60_000, askedMs: 600 } });
+  const [can, umit] = phones as [Phone, Phone];
+  const lines = async () => (await written(room)).filter((l) => l.text.includes("🎙"));
+  const said = async (text: string) => {
+    for (const end = Date.now() + 6000; (await lines()).at(-1)?.text !== text; await Bun.sleep(30)) if (Date.now() > end) throw new Error(JSON.stringify((await lines()).map((l) => l.text)));
+  };
+  const spoken = (all: { text: string; wake: boolean }[]) => all.filter((d) => d.text.includes("🎙"));
+  words.can = words.umit = "";
+  let back: { text: string; wake: boolean }[] = [];
+  const again = () => connectAgent(hub, "gamma", undefined, (d) => void back.push({ text: d.message.text, wake: d.wake }));
+  let gamma: BusConnection | undefined;
+  try {
+    await can.callRoom(room, undefined, { ring: ["umit"], listen: [id.beta] });
+    await until(() => umit.state.rings.length === 1, "her prompt");
+    await umit.join();
+    muteAll(phones);
+    await writes(room, 2);
+    const call = can.state.call!.id;
+    await post(hub, "/api/calls/listen", "can", { call, agents: [id.beta, id.gamma] });
+    await says(can, "Beta and gamma, is the build green?");
+    await until(() => spoken(got.beta!).length > 0 && spoken(got.gamma!).length > 0, "both turns");
+    await Bun.sleep(300);
+    for (const name of ["beta", "gamma"]) expect(spoken(got[name]!)).toEqual([{ text: expect.stringContaining("is the build green"), wake: true }]);
+
+    // Nobody listens; one goes away and comes back while a line grows.
+    await post(hub, "/api/calls/listen", "can", { call, agents: [] });
+    await says(can, "Please publish");
+    await said("call> 🎙 can: Please publish");
+    agents.gamma!.close();
+    await Bun.sleep(200);
+    gamma = (await again()).connection;
+    await Bun.sleep(300);
+    expect(spoken(back)).toEqual([]);
+    await says(can, "nothing until Friday.");
+    await said("call> 🎙 can: Please publish nothing until Friday.");
+    const { dataDir } = hub;
+    await hub.stop();
+    gamma.close();
+    back = [];
+    hub = startHub({ humans: PEOPLE, dataDir });
+    gamma = (await again()).connection;
+    await until(() => spoken(back).length > 0, "the whole line");
+    expect(spoken(back)).toEqual([{ text: "call> 🎙 can: Please publish nothing until Friday.", wake: false }]);
+  } finally {
+    gamma?.close();
+    close();
+  }
+}, 40_000);
+
 test("asked by name a listening agent has its turn though someone else talks on, and unasked it waits for the pause (Ümit #43497)", async () => {
   const { phones, room, got, id, close } = await listeners(["can", "umit"], { calls: { pauseMs: 300, turnMs: 60_000, askedMs: 700 } });
   const [can, umit] = phones as [Phone, Phone];
@@ -1169,11 +1219,15 @@ test("a listening agent is not woken for what was said while it was muted, out o
   await Bun.sleep(500);
   const back = await connectAgent(hub, "beta", undefined, (d) => void got.beta!.push({ text: d.message.text, wake: d.wake }));
   expect(back.id).toBe(id.beta!);
-  await until(() => got.beta!.some((d) => d.text.includes("Beta is away")), "what it missed");
   await Bun.sleep(3500);
   expect(turns("beta").length).toBe(3);
   await says(can, "Welcome back.");
   await until(() => turns("beta").length === 4, "its turn again");
+  // What it missed comes before it, apart from what it is asked.
+  expect(got.beta!.slice(-2)).toEqual([
+    { text: "call> 🎙 can: Beta is away.", wake: false },
+    { text: "call> 🎙 can: Welcome back.", wake: true },
+  ]);
   back.connection.close();
   close();
 }, 60_000);
