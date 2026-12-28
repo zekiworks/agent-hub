@@ -589,15 +589,15 @@ browserTest("a photo behind me is there from the first picture on, however late 
       await page.getByRole("menuitemradio", { name }).click();
     };
     // Two places beside her, a few pixels wide: in the last picture of her, and in the photo.
-    const beside = (of: "seen" | "photo"): Promise<number[]> =>
+    const beside = (of: "seen" | "cabin" | "ivy" | "city" | "candles"): Promise<number[]> =>
       cem.page.evaluate(async (of) => {
         const canvas = document.createElement("canvas");
         [canvas.width, canvas.height] = [320, 240];
         const pen = canvas.getContext("2d")!;
         const image = new Image();
-        image.src = "/cabin.jpg";
-        if (of === "photo") await image.decode();
-        pen.drawImage(of === "photo" ? image : document.querySelector<HTMLCanvasElement>(".call-picture canvas")!, 0, 0, 320, 240);
+        image.src = `/${of}.jpg`;
+        if (of !== "seen") await image.decode();
+        pen.drawImage(of !== "seen" ? image : document.querySelector<HTMLCanvasElement>(".call-picture canvas")!, 0, 0, 320, 240);
         return [[36, 72], [285, 18]].flatMap(([x, y]) => {
           const { data } = pen.getImageData(x!, y!, 8, 8);
           return [0, 1, 2].map((c) => Math.round(data.reduce((sum, v, i) => (i % 4 === c ? sum + v : sum), 0) / 64));
@@ -621,7 +621,7 @@ browserTest("a photo behind me is there from the first picture on, however late 
     const seen = await seenBy(cem.page);
     expect(seen.length).toBeGreaterThan(3);
     expect(seen.filter((p) => apart(p.slice(0, 6), room.slice(0, 6)) < 40)).toEqual([]);
-    expect(apart(await beside("seen"), await beside("photo"))).toBeLessThan(20);
+    expect(apart(await beside("seen"), await beside("cabin"))).toBeLessThan(20);
     // She is in it.
     expect(apart(seen.at(-1)!.slice(6), room.slice(6))).toBeLessThan(40);
     if (process.env.SHOTS) {
@@ -630,6 +630,14 @@ browserTest("a photo behind me is there from the first picture on, however late 
       await page.getByRole("radio", { name: "Cabin with a fireplace" }).scrollIntoViewIfNeeded();
       await page.screenshot({ path: `${process.env.SHOTS}/cabin-settings.png` });
       await page.keyboard.press("Escape");
+    }
+
+    // Another photo takes its place at once.
+    for (const [name, photo] of [["Wall with ivy", "ivy"], ["City from a high window", "city"], ["Green room with candles", "candles"]] as const) {
+      await choose(name);
+      await Bun.sleep(1500);
+      expect(apart(await beside("seen"), await beside(photo))).toBeLessThan(20);
+      if (process.env.SHOTS) await cem.page.screenshot({ path: `${process.env.SHOTS}/${photo}.png` });
     }
 
     // Someone else, whose page never gets the photo.

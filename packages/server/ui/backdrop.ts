@@ -16,6 +16,9 @@ const CHOICES = [
   ["blur", "Blur my room"],
   ["leaf", "Plain, with a leaf"],
   ["cabin", "Cabin with a fireplace"],
+  ["ivy", "Wall with ivy"],
+  ["city", "City from a high window"],
+  ["candles", "Green room with candles"],
 ] as const;
 type Backdrop = (typeof CHOICES)[number][0];
 

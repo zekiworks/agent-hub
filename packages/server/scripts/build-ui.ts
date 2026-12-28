@@ -26,7 +26,7 @@ for (const name of ["app", "auth", "call-worklet", "screen-worker", "backdrop-wo
   }
 }
 
-for (const file of ["index.html", "auth.html", "styles.css", "logo.svg", "logo-180.png", "logo-64.png", "logo-64-unread.png", "sw.js", "manifest.webmanifest", "person.bin", "person-fine.bin", "cabin.jpg"]) {
+for (const file of ["index.html", "auth.html", "styles.css", "logo.svg", "logo-180.png", "logo-64.png", "logo-64-unread.png", "sw.js", "manifest.webmanifest", "person.bin", "person-fine.bin", "cabin.jpg", "ivy.jpg", "city.jpg", "candles.jpg"]) {
   copyFileSync(path.join(uiDir, file), path.join(publicDir, file));
 }
 

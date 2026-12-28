@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- **A new background for calls: a cabin with a fireplace.** It is among the choices behind the Background button and in
-  Settings.
+- **Four new backgrounds for calls: a cabin with a fireplace, a wall with ivy, a city from a high window, and a green
+  room with candles.** They are among the choices behind the Background button and in Settings.
 - **Hair looks better before a background in calls.** The person is cut out by a finer network, on the device's graphics
   chip, and the light of the room no longer stands round them as a bright rim. It takes over a few seconds after a background
   is chosen; where the device is too slow for it, the cut-out from before goes on, without the rim. As before, everything
