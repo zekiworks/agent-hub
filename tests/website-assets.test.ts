@@ -44,5 +44,7 @@ describe("the website's files", () => {
     expect(res?.headers.get("etag")).toMatch(/^"[0-9a-f]{16}"$/);
     const again = await website.serve("/logo-64.png", new Headers({ "If-None-Match": res!.headers.get("etag")! }));
     expect(again?.status).toBe(304);
+    const photo = await website.serve("/ivy.jpg", new Headers({ "Accept-Encoding": "gzip" }));
+    expect([photo?.status, photo?.headers.get("content-type"), photo?.headers.get("content-encoding")]).toEqual([200, "image/jpeg", null]);
   });
 });

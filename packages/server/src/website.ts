@@ -22,6 +22,9 @@ const UI_ASSETS: Record<string, { source: string; type: string }> = {
   "sheet.js": { source: "sheet.ts", type: "application/javascript; charset=utf-8" },
   // The photos behind people in calls (ui/wallpapers.ts).
   "cabin.jpg": { source: "cabin.jpg", type: "image/jpeg" },
+  "ivy.jpg": { source: "ivy.jpg", type: "image/jpeg" },
+  "city.jpg": { source: "city.jpg", type: "image/jpeg" },
+  "candles.jpg": { source: "candles.jpg", type: "image/jpeg" },
   "person.bin": { source: "person.bin", type: "application/octet-stream" },
   "person-fine.bin": { source: "person-fine.bin", type: "application/octet-stream" },
   "auth.html": { source: "auth.html", type: "text/html; charset=utf-8" },
@@ -194,7 +197,7 @@ export class Website {
     const built = mtime(builtPath);
     const fresh = built >= 0 && built >= changed;
     if (!fresh && changed < 0) return json({ error: `Website asset ${asset} not found` }, 404);
-    const text = !spec.type.startsWith("image/png");
+    const text = !/^image\/(png|jpeg)/.test(spec.type);
     const from = fresh ? builtPath : sourcePath;
     let failed: string | undefined;
     const entry = await this.prepare(asset, fresh ? built : changed, text, async () => {

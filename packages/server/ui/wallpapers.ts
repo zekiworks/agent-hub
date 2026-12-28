@@ -5,7 +5,7 @@ type Pen = OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
 
 /** What draws a wallpaper over all of a picture. */
 export type Draw = (pen: Pen, width: number, height: number) => void;
-export type Wallpaper = "leaf" | "cabin";
+export type Wallpaper = "leaf" | "cabin" | "ivy" | "city" | "candles";
 
 /** The photos that were loaded, or are loading: `ui/<name>.jpg`, 1280 by 960. */
 const photos = new Map<Wallpaper, Promise<Draw>>();
