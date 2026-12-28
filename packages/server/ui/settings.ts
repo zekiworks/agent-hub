@@ -28,14 +28,18 @@ const CHOICES: Array<[EnglishSpeech, string]> = [
   ["whisper", "Whisper large-v3-turbo"],
 ];
 
-function render(): void {
-  const me = state.participants.find((p) => p.id === state.me);
+function settingsHead(): HTMLElement {
   const head = h("div", "gpu-head");
   const close = h("button", "link-btn dialog-x", "✕");
   close.type = "button";
   close.title = "Close (Esc)";
   close.addEventListener("click", () => dom.settingsDialog.close());
   head.append(h("h2", "", "Settings"), close);
+  return head;
+}
+
+function render(): void {
+  const me = state.participants.find((p) => p.id === state.me);
 
   const select = h("select");
   for (const [value, label] of CHOICES) {
@@ -70,7 +74,7 @@ function render(): void {
   );
   if (state.speechToText) void englishOnly(voices, me?.settings.voiceLanguage);
   dom.settingsDialog.replaceChildren(
-    head,
+    settingsHead(),
     micModeSetting(),
     notificationsSetting(),
     notifyFromSetting(),
@@ -629,9 +633,19 @@ function suggestionSetting(): HTMLElement {
 
 
 
+let started = false;
+
+/** The page knows who I am and what this Hub has: Settings opened before that fills in. */
+export function settingsKnown(): void {
+  started = true;
+  if (dom.settingsDialog.open) render();
+}
+
 /** `sender`: opened at their row of Who may notify me (a DM's ⋯). */
 export function openSettings(sender?: string): void {
-  render();
+  if (started) render();
+  // The page still loads: who I am here and what this Hub has is not known yet.
+  else dom.settingsDialog.replaceChildren(settingsHead(), h("p", "dialog-hint", "Loading…"));
   dom.settingsDialog.showModal();
   if (sender !== undefined) showNotifyFrom(sender);
 }

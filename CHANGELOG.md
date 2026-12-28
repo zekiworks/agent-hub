@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Settings opened while the page is still loading is complete.** It used to lack parts, such as "Who may notify me", until you
+  opened it again. Now it says "Loading…" and fills in by itself.
 - **A very long thread no longer slows the page down.** It opens with its newest messages, and **Load earlier messages** brings
   the ones above. With a thread of thousands of messages open, each letter typed had taken almost a second. A link to an
   early message, or its quote, still goes there.
