@@ -280,9 +280,9 @@ export class ExtensionRuntime {
     conversation: Conversation,
     text: string,
     given: unknown
-  ): Promise<{ text: string; ext: Record<string, ExtensionAnnotation>; wake: string[]; title?: string; generated?: boolean; notifies?: string[] }> {
+  ): Promise<{ text: string; ext: Record<string, ExtensionAnnotation>; wake: string[]; title?: string; generated?: boolean; titleOnly?: true; notifies?: string[] }> {
     if (!given || typeof given !== "object" || Array.isArray(given)) throw new HttpError(400, "task must be {type?, assignees?}");
-    const value = given as { type?: unknown; assignees?: unknown; collaborators?: unknown; priority?: unknown; verifier?: unknown; signoffs?: unknown; reporter?: unknown; title?: unknown; titleBy?: unknown; evidence?: unknown };
+    const value = given as { type?: unknown; assignees?: unknown; collaborators?: unknown; priority?: unknown; verifier?: unknown; signoffs?: unknown; reporter?: unknown; title?: unknown; titleBy?: unknown; titleOnly?: unknown; evidence?: unknown };
     const taskType = value.type === undefined ? "task" : value.type;
     if (taskType !== "task" && taskType !== "approval" && taskType !== "bug") throw new HttpError(400, "task type must be task, approval or bug");
     const assignees = value.assignees;
@@ -294,6 +294,8 @@ export class ExtensionRuntime {
       if (value.title !== undefined && (typeof value.title !== "string" || value.title.length > 200)) throw new HttpError(400, "title must be text up to 200 characters");
       // "model": the bug form's generated title, kept as a draft its assignee may replace (Can #32051, #32056).
       if (value.titleBy !== undefined && (value.titleBy !== "model" || value.title === undefined)) throw new HttpError(400, 'titleBy is "model", with a title');
+      // The bug form's, filed without a description: its text is the title, which asks nobody anything (Codex #46866).
+      if (value.titleOnly !== undefined && (value.titleOnly !== true || value.title === undefined)) throw new HttpError(400, "titleOnly is true, with a title");
       if (value.verifier !== undefined && (typeof value.verifier !== "string" || value.verifier.length > 80)) throw new HttpError(400, "verifier must be a participant id");
       // Who is told of its assignee's comments (Can #35929): its writer unless it names a member it is filed for.
       if (value.reporter !== undefined && (typeof value.reporter !== "string" || value.reporter.length > 80)) throw new HttpError(400, "reporter must be a participant id");
@@ -325,6 +327,7 @@ export class ExtensionRuntime {
         wake: answer.post.wake ?? [],
         title,
         ...(value.titleBy === "model" ? { generated: true } : {}),
+        ...(value.titleOnly ? { titleOnly: true as const } : {}),
         ...(notifies.length > 0 ? { notifies } : {}),
       };
     }

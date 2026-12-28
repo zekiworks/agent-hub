@@ -569,6 +569,8 @@ async function writeMessage(
   let extension: { ext: NonNullable<Message["ext"]>; wake: string[]; notifies?: string[] } | undefined;
   // A bug starts its own thread, titled at once (Can #31580).
   let threadTitle: string | undefined;
+  /** A bug its writer described, not only titled. */
+  let described = false;
   /** Who titled it when not the writer: a model, for the bug form (Can #32051). */
   let titleBy: string | undefined;
   if (body.proposal !== undefined) {
@@ -580,6 +582,7 @@ async function writeMessage(
     extension = { ext: prepared.ext, wake: prepared.wake, ...(prepared.notifies ? { notifies: prepared.notifies } : {}) };
     text = prepared.text;
     threadTitle = prepared.title;
+    described = prepared.title !== undefined && !prepared.titleOnly;
     titleBy = prepared.generated ? GENERATED_TITLE_BY : undefined;
     if (threadTitle !== undefined && replyToSeq !== undefined) throw new HttpError(400, "A bug starts its own thread: post it without replyToSeq. Nothing was sent.");
   }
@@ -614,7 +617,7 @@ async function writeMessage(
   // last answerer) adds nobody: the extension strips the assignees' @mentions from the text. But whom a person @mentions
   // in a bug they file is asked something there, as in any message of theirs (Can #46854).
   const assigned = extension?.wake.filter((id) => recipients.includes(id)) ?? [];
-  if (writer.kind === "human" && threadTitle !== undefined) {
+  if (writer.kind === "human" && described) {
     const named = mentionedIds(text).includes(ALL_CONVERSATION_ID) ? recipients : mentionedParticipants(ctx, text);
     assigned.push(...recipients.filter((id) => named.includes(id)));
   }

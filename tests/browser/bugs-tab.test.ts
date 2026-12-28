@@ -635,16 +635,20 @@ browserTest("a bug filed with a title and no description: its page says so rathe
     await dialog.getByRole("button", { name: "Create" }).click();
     await dialog.getByText("Give the bug a title, or describe it and ↻.").waitFor({ timeout: 10_000 });
     // The title alone is enough (Can #32317).
-    await dialog.getByLabel("Title", { exact: true }).fill("Tab row hides the room name");
+    await dialog.getByLabel("Title", { exact: true }).fill("Tab row hides the room name @all");
+    await dialog.getByLabel("Assignee", { exact: true }).fill("");
+    await dialog.getByLabel("Title", { exact: true }).click();
     await dialog.getByRole("button", { name: "Create" }).click();
-    await dialog.getByRole("heading", { name: "Tab row hides the room name" }).waitFor({ timeout: 10_000 });
+    await dialog.getByRole("heading", { name: "Tab row hides the room name @all" }).waitFor({ timeout: 10_000 });
     await dialog.locator(".bug-text").getByText("No description.").waitFor({ timeout: 10_000 });
     // A plain line, not a framed box that reads as an empty text field (Ümit #32645).
     expect(await dialog.locator(".bug-text", { hasText: "No description." }).evaluate((box) => getComputedStyle(box).borderTopStyle)).toBe("none");
     expect(await dialog.getByRole("button", { name: "Add a description" }).count()).toBe(1);
     const [filed] = await bugs(`conversation=${web}&q=Tab row hides`);
-    expect(filed?.text).toBe("Tab row hides the room name");
-    expect(filed?.threadTitle).toBe("Tab row hides the room name");
+    expect(filed?.text).toBe("Tab row hides the room name @all");
+    expect(filed?.threadTitle).toBe("Tab row hides the room name @all");
+    // Whom a title names is not asked anything (Codex #46866).
+    expect(filed?.wake).toEqual([]);
     expect(errors).toEqual([]);
   } finally {
     await context.close();
