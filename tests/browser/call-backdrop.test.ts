@@ -589,14 +589,16 @@ browserTest("a photo behind me is there from the first picture on, however late 
       await page.getByRole("menuitemradio", { name }).click();
     };
     // Two places beside her, a few pixels wide: in the last picture of her, and in the photo.
-    const beside = (of: "seen" | "cabin" | "ivy" | "city" | "candles"): Promise<number[]> =>
+    const beside = (of: "seen" | "cabin" | "ivy" | "city" | "candles" | "mars" | "books" | "whiteboard"): Promise<number[]> =>
       cem.page.evaluate(async (of) => {
         const canvas = document.createElement("canvas");
         [canvas.width, canvas.height] = [320, 240];
         const pen = canvas.getContext("2d")!;
         const image = new Image();
-        image.src = `/${of}.jpg`;
-        if (of !== "seen") await image.decode();
+        if (of !== "seen") {
+          image.src = `/${of}.jpg`;
+          await image.decode();
+        }
         pen.drawImage(of !== "seen" ? image : document.querySelector<HTMLCanvasElement>(".call-picture canvas")!, 0, 0, 320, 240);
         return [[36, 72], [285, 18]].flatMap(([x, y]) => {
           const { data } = pen.getImageData(x!, y!, 8, 8);
@@ -633,12 +635,21 @@ browserTest("a photo behind me is there from the first picture on, however late 
     }
 
     // Another photo takes its place at once.
-    for (const [name, photo] of [["Wall with ivy", "ivy"], ["City from a high window", "city"], ["Green room with candles", "candles"]] as const) {
+    for (const [name, photo] of [["Wall with ivy", "ivy"], ["City from a high window", "city"], ["Green room with candles", "candles"], ["Spaceship over Mars", "mars"], ["Shelves full of books", "books"], ["Whiteboard", "whiteboard"]] as const) {
       await choose(name);
       await Bun.sleep(1500);
       expect(apart(await beside("seen"), await beside(photo))).toBeLessThan(20);
-      if (process.env.SHOTS) await cem.page.screenshot({ path: `${process.env.SHOTS}/${photo}.png` });
+      if (process.env.SHOTS) for (const who of [cem, eda]) await who.page.screenshot({ path: `${process.env.SHOTS}/${photo}${who === eda ? "-mine" : ""}.png` });
     }
+
+    // The last choice is within reach in a low window too.
+    await page.setViewportSize({ width: 1280, height: 230 });
+    await button(page, "Background").click();
+    const last = page.getByRole("menuitemradio").last();
+    await last.scrollIntoViewIfNeeded();
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/menu-low.png` });
+    await last.click({ timeout: 5_000 });
+    await page.setViewportSize({ width: 1280, height: 900 });
 
     // Someone else, whose page never gets the photo.
     await ada.page.route("**/cabin.jpg", (route) => route.abort());

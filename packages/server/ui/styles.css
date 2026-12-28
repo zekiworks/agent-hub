@@ -10620,8 +10620,15 @@ button.call-words {
   transform: scaleX(-1);
 }
 /* Over the call's card too. */
+/* Longer than a phone held sideways is high: it scrolls. */
 .backdrop-menu {
   z-index: 1002;
+  box-sizing: border-box;
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+}
+.backdrop-menu .entry-menu-item {
+  flex: none;
 }
 .backdrop-menu .entry-menu-item[aria-checked="true"]::after {
   content: " ✓";
