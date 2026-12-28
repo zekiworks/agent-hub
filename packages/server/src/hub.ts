@@ -357,7 +357,8 @@ export class Hub {
       kind: record.kind,
       online: connections > 0 && connectionError === undefined,
       connections,
-      lastSeenAt: record.lastSeenAt,
+      // A person's is when they last wrote, in a DM too: not told of who does not show when they are here (Ümit #47189).
+      lastSeenAt: record.kind === "human" && settings.showPresence === false ? 0 : record.lastSeenAt,
       settings,
     };
     if (record.id === SYSTEM_AGENT_ID) {
@@ -666,6 +667,16 @@ export class Hub {
     this.sendParticipants([ws]);
     if (ws.data.kind === "viewer" && ws.data.human) ws.send(JSON.stringify({ type: "call", state: this.callState(ws.data.human) } satisfies ViewerServerFrame));
     ws.send(JSON.stringify({ type: "newest", seq: this.db.maxSeq() } satisfies ViewerServerFrame));
+  }
+
+  /** The Hub's people. */
+  people(): string[] {
+    return [...this.humans];
+  }
+
+  /** `frame` to every signed-in person's open pages; not to agents that watch. */
+  tellPeople(frame: string): void {
+    for (const ws of this.viewers) if (ws.data.kind === "viewer" && ws.data.human !== undefined) ws.send(frame);
   }
 
   /** The voice call `human` is in and who calls them (set by server.ts from calls.ts). */

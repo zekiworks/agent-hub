@@ -45,6 +45,11 @@ export class Summary {
     return this.ctx.db.db.query<PresenceRow, [string]>("SELECT present_at, away_from, back_at, dismissed FROM presence WHERE person = ?1").get(person);
   }
 
+  /** When `person` last had Agent Hub in front, on any device. */
+  lastPresent(person: string): number | undefined {
+    return this.row(person)?.present_at;
+  }
+
   /**
    * `person` has Agent Hub in front now, or had until now (a page went to the background or closed). `back`: it came
    * to the front while no page of theirs was there; after `awayMs` or more that is their new time away, and their

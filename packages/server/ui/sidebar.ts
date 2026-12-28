@@ -6,6 +6,7 @@ import { dom } from "./dom";
 import { postJson } from "./api";
 import { agentDetail, errorText, nameList, relativeTime } from "./format";
 import { h } from "./html";
+import { presenceDot } from "./presence";
 import { icon, setIcon } from "./icons";
 import { renderLive } from "./live";
 import { applyTitle, renderNotifyButton } from "./notify";
@@ -457,6 +458,7 @@ function renderPeopleList(): void {
       if (dm) {
         const row = conversationItem(dm);
         row.classList.add("person-row");
+        row.querySelector(".conv-item")!.prepend(presenceDot(id));
         row.append(callButton(id));
         return row;
       }
@@ -467,7 +469,7 @@ function renderPeopleList(): void {
       if (view.kind === "draft" && view.project === undefined && view.to.length === 1 && view.to[0] === id) button.classList.add("active");
       const text = h("span", "side-item-text");
       text.append(h("span", "side-item-title", id), h("span", "side-item-detail", "no messages yet"));
-      button.append(text);
+      button.append(presenceDot(id), text);
       button.title = `Write to ${id} (a DM only the two of you see)`;
       button.addEventListener("click", () => navigate({ kind: "draft", to: [id] }));
       li.append(button, callButton(id));

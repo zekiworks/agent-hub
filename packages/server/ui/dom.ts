@@ -40,6 +40,7 @@ export const dom = {
   main: el<HTMLElement>("main"),
   convTitle: el<HTMLSpanElement>("conv-title"),
   convSubtitle: el<HTMLDivElement>("conv-subtitle"),
+  convPresence: el<HTMLSpanElement>("conv-presence"),
   convParent: el<HTMLSpanElement>("conv-parent"),
   convInCall: el<HTMLSpanElement>("conv-in-call"),
   convCall: el<HTMLSpanElement>("conv-call"),

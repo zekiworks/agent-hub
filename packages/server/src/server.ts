@@ -48,6 +48,7 @@ import { postBugReport } from "./bug-reports";
 import { WebPush } from "./push";
 import { postAttention } from "./attention";
 import { NeedsJudge } from "./needs";
+import { Presence, type PresenceTimes } from "./presence";
 import { Summary } from "./summary";
 import { StandIn } from "./standin";
 import { Permissions } from "./permissions";
@@ -200,6 +201,8 @@ export interface BusServerOptions {
   pushAnyEndpoint?: boolean;
   /** Tests only: how long without Agent Hub in front is a time away for the morning summary (default 6 h; Ümit #33323, i9). */
   summaryAwayMs?: number;
+  /** Tests only: how long after their last time a person counts as here, then as away (Ümit #47189). */
+  presence?: PresenceTimes;
   /**
    * Link previews (Can #33015) fetch public addresses only; these hosts ("host" or "host:port") are fetched though
    * private (tests; a team's own intranet).
@@ -479,6 +482,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     humanOfSession: (session) => auth.humanOfSession(session),
     ...options.calls,
   });
+  const presence = new Presence(ctx, (person) => calls.stateOf(person).call !== undefined, options.presence);
+  ctx.presence = presence;
   roomCalls = calls;
   ctx.hub.callState = (human) => calls.stateOf(human);
   const sockets = socketHandlers(ctx, calls);
@@ -1101,6 +1106,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       stopped = true;
       ctx.hub.stop();
       calls.stop();
+      presence.stop();
       needs?.stop();
       schedule?.stop();
       reminders.stop();

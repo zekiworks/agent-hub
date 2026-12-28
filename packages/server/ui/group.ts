@@ -5,6 +5,7 @@ import { postJson } from "./api";
 import { dom } from "./dom";
 import { agentDetail, errorText, sortedUnique } from "./format";
 import { h } from "./html";
+import { presenceDot } from "./presence";
 import { navigate } from "./routing";
 import { agents, state } from "./state";
 import { dictated } from "./dictate";
@@ -31,9 +32,9 @@ function openGroupDialog(asRoom = false): void {
     }
   }
   dom.groupError.hidden = true;
-  const choices: { id: string; detail: string; dot: string }[] = [
-    ...agents().map((a) => ({ id: a.id, detail: agentDetail(a, true), dot: a.online ? "dot-on" : "dot-off" })),
-    ...state.humans.filter((id) => id !== state.me).map((id) => ({ id, detail: "human", dot: "dot-human" })),
+  const choices: { id: string; detail: string; dot: HTMLElement }[] = [
+    ...agents().map((a) => ({ id: a.id, detail: agentDetail(a, true), dot: h("span", `dot ${a.online ? "dot-on" : "dot-off"}`) })),
+    ...state.humans.filter((id) => id !== state.me).map((id) => ({ id, detail: "human", dot: presenceDot(id) })),
   ];
   if (choices.length === 0) {
     dom.groupChoices.replaceChildren(h("li", "side-empty", "Nobody else is on the Hub yet."));
@@ -47,7 +48,7 @@ function openGroupDialog(asRoom = false): void {
         box.value = choice.id;
         const text = h("span", "side-item-text");
         text.append(h("span", "side-item-title", choice.id), h("span", "side-item-detail", choice.detail));
-        label.append(box, h("span", `dot ${choice.dot}`), text);
+        label.append(box, choice.dot, text);
         li.append(label);
         return li;
       })

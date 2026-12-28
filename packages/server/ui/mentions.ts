@@ -5,6 +5,7 @@ import { dom } from "./dom";
 import { saveDraft } from "./drafts";
 import { shortPath } from "./format";
 import { h } from "./html";
+import { presenceDot } from "./presence";
 import { agents, state, type MentionCandidate } from "./state";
 
 const MAX_MENTIONS = 8;
@@ -21,7 +22,7 @@ export function mentionCandidates(): MentionCandidate[] {
     hint: [a.settings.displayName, a.online ? "online" : "offline", a.path ? shortPath(a.path) : a.harness ?? ""].filter(Boolean).join(" · "),
   }));
   for (const id of state.humans) {
-    if (id !== state.me) out.push({ id, label: `@${id}`, hint: "human" });
+    if (id !== state.me) out.push({ id, label: `@${id}`, hint: "human", person: true });
   }
   out.push({ id: "all", label: "@all", hint: "everyone" });
   return out;
@@ -134,7 +135,7 @@ function renderMention(): void {
       const li = h("li", i === index ? "mention-item selected" : "mention-item");
       li.setAttribute("role", "option");
       li.setAttribute("aria-selected", String(i === index));
-      li.append(h("span", "mention-label", item.label), h("span", "mention-hint", item.hint));
+      li.append(...(item.person ? [presenceDot(item.id)] : []), h("span", "mention-label", item.label), h("span", "mention-hint", item.hint));
       // mousedown keeps focus in the textarea (no blur → close).
       li.addEventListener("mousedown", (event) => {
         event.preventDefault();

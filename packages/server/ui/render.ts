@@ -11,6 +11,7 @@ import { dateTime, dayFormat, dayKey, errorText, fullFormat, nameList } from "./
 import { shareAllFilesButton } from "./file-share";
 import { changeButtons, deleteQuestion, editBox } from "./edit";
 import { h } from "./html";
+import { presenceDot, presenceLine } from "./presence";
 import { hoverRedrawn } from "./hoveractions";
 import { hooks } from "./hooks";
 import { icon, setIcon, type IconName } from "./icons";
@@ -70,8 +71,25 @@ function setSubtitle(text: string): void {
 }
 LOW.addEventListener("change", () => renderHeader());
 
+/** In a DM with a person, a new one too: their dot before the name, and under it whether they are here, in words. */
+function drawPresence(): void {
+  const { view } = state;
+  const conv = view.kind === "conversation" ? state.conversations.get(view.id) : undefined;
+  const others = (view.kind === "draft" ? (view.project === undefined ? view.to : []) : conv?.kind === "dm" && conv.members.includes(state.me) ? conv.members : []).filter((id) => id !== state.me);
+  const person = others.length === 1 && state.humans.includes(others[0]!) ? others[0]! : undefined;
+  if (dom.convPresence.dataset.of === person) return;
+  dom.convMenuBtn.querySelector(":scope > .person-dot")?.remove();
+  dom.convPresence.hidden = person === undefined;
+  dom.convPresence.replaceChildren();
+  if (person === undefined) return void delete dom.convPresence.dataset.of;
+  dom.convPresence.dataset.of = person;
+  dom.convMenuBtn.prepend(presenceDot(person));
+  dom.convPresence.append(presenceLine(person));
+}
+
 export function renderHeader(): void {
   const view = state.view;
+  drawPresence();
   drawCallHere();
   setNameMenu(undefined);
   dom.subgroupsPanel.hidden = true;
