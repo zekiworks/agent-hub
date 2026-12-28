@@ -127,6 +127,20 @@ test("an agent gets a bug's title too when its text does not say it, delivered a
   expect(formatReadMessage(delivered.message, delivered.conversation, 3000)).toContain(`\n  (Bug: "No way from the message to the bug's page")\n  ${text}`);
 });
 
+test("an agent a person @mentions in a new bug's description is woken, whoever the bug is for; one an agent mentions is not (Can #46854)", async () => {
+  const wake = async (human: string, text: string, task: Record<string, unknown>) =>
+    (await as<PostMessageResponse>(human, "/api/messages", { to: "@@web", text, task: { type: "bug", ...task } })).body.message.wake!.toSorted();
+  // Given to a person, as Can's was: only the agent asked in it.
+  expect(await wake("carol", `We need better backgrounds. @${beta.id}, what size is ideal?`, { assignees: ["carol"], title: "New backgrounds" })).toEqual([beta.id]);
+  const asked = await beta.delivery((d) => d.message.text.includes("what size is ideal"));
+  expect(asked.wake).toBe(true);
+  // With its assignee, each once; and nobody for a name in the title alone, or in code.
+  expect(await wake("carol", `@${beta.id} saw this too, @${alpha.id}.`, { assignees: [alpha.id], title: "Seen twice" })).toEqual([alpha.id, beta.id].toSorted());
+  expect(await wake("carol", `The page writes \`@${beta.id}\` twice.`, { assignees: [alpha.id], title: `Name of @${beta.id}` })).toEqual([alpha.id]);
+  const { message } = await alpha.connection.write({ to: "@@web" }, `@${beta.id} may know why.`, { task: { type: "bug", assignees: [], title: "By an agent" } } as never);
+  expect(message.wake).toEqual([]);
+});
+
 test("a bug goes in a project or room, has one assignee at most, and a given title wins over the first line", async () => {
   await expect(fileBug(beta, "@carol", "Broken in our DM")).rejects.toThrow(/project or room/);
   await expect(fileBug(beta, "@@web", "Two owners", { assignees: [alpha.id, gamma.id] })).rejects.toThrow(/one assignee/);

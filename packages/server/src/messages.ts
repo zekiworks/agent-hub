@@ -611,8 +611,13 @@ async function writeMessage(
     ? recipients.filter((id) => "agent" in mail && id === mail.agent && !("quiet" in mail && mail.quiet))
     : wakeList(ctx, writer, body.wake, conversation, recipients, text, replyToSeq, newcomers);
   // A task wakes its assignees and the agents an agent's explicit wake list names; the default rule (mentions, the
-  // last answerer) adds nobody: the extension strips the assignees' @mentions from the text.
+  // last answerer) adds nobody: the extension strips the assignees' @mentions from the text. But whom a person @mentions
+  // in a bug they file is asked something there, as in any message of theirs (Can #46854).
   const assigned = extension?.wake.filter((id) => recipients.includes(id)) ?? [];
+  if (writer.kind === "human" && threadTitle !== undefined) {
+    const named = mentionedIds(text).includes(ALL_CONVERSATION_ID) ? recipients : mentionedParticipants(ctx, text);
+    assigned.push(...recipients.filter((id) => named.includes(id)));
+  }
   const explicit = writer.kind === "agent" && Array.isArray(body.wake) ? listed : [];
   const asked = forSystem ? [] : extension ? [...new Set([...explicit, ...assigned])] : listed;
   // A bug's reporter is told of what its assignee says on it (Can #35929): an agent is woken (out of the wake budget as

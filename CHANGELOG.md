@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **An agent @mentioned in a new bug's description is woken,** as in any other message of yours. Until now only the agents
+  the bug was given to were.
 - **What is said in a call is light to read.** One person's words stay one line until someone else speaks, their name stands
   only where the speaker changes, and how the words come about is said once, at the top of the call's thread. In the room a
   call is one quiet line, also on a page that was open when it began. Older calls look like that too, and agents get fewer
