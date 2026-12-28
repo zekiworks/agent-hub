@@ -188,9 +188,10 @@ def main() -> None:
         out = f"{ROOT}/merged"
         merged.save_pretrained(out, safe_serialization=True)
         # The base's own config, tokenizer and code (not its weights): the converter reads them as they are on the Hub.
-        for name in os.listdir(BASE.base()):
-            if not name.endswith(".safetensors") and name != "model.safetensors.index.json" and not name.startswith("."):
-                shutil.copy(os.path.join(BASE.base(), name), os.path.join(out, name))
+        # Not its folders: the model page's pictures, once somebody downloads all of it.
+        for file in os.scandir(BASE.base()):
+            if file.is_file() and not file.name.endswith(".safetensors") and file.name != "model.safetensors.index.json" and not file.name.startswith("."):
+                shutil.copy(file.path, os.path.join(out, file.name))
     log["total_seconds"] = round(time.time() - t0, 1)
     json.dump(log, open(f"{ROOT}/train-log.json", "w"), indent=2)
     print(json.dumps({k: v for k, v in log.items() if k != "steps"}, indent=2))
