@@ -12,6 +12,8 @@ export function fineFinder(upright: boolean, ready: (finder: PersonFinder) => vo
   const worker = new Worker("/fine-worker.js", { type: "module" });
   let answer: { with(person: Float32Array): void; fail(why: Error): void } | undefined;
   const close = (): void => {
+    // What it still had to say is not about the one in its place.
+    worker.onerror = worker.onmessage = null;
     worker.terminate();
     answer?.fail(new Error("The finder is closed"));
   };

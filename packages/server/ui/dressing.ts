@@ -26,6 +26,8 @@ const LESS_LIGHT = 60 / 255;
 /** Of a person this part of the picture at least is this certain; else what was found is none. */
 const SURE = 0.9;
 const SURE_PART = 0.01;
+/** Nearer than this to none or to all, there is nothing to be unsure of. */
+const CERTAIN = 0.02;
 /** On average darker than this, a picture in which nobody is found is a dark one. */
 const DARK = 40 / 255;
 
@@ -49,10 +51,11 @@ export async function whereIs(finder: PersonFinder, picture: Pixels, before?: Fl
     const again = mirror(await finder.find(mirror(lit(LESS_LIGHT), finder.width, 3)), finder.width, 1);
     sure = sure.map((p, i) => Math.min(p, again[i]!));
   }
-  if (sure.reduce((count, p) => count + (p >= SURE ? 1 : 0), 0) < sure.length * SURE_PART) sure.fill(0);
-  // Half of what was there before, where little changed: an edge that is unsure would flicker. Another finder's says nothing.
+  const somebody = sure.reduce((count, p) => count + (p >= SURE ? 1 : 0), 0) >= sure.length * SURE_PART;
+  // Half of what was there before, where little changed: an edge that is unsure would flicker. Another finder's says nothing,
+  // nor does it where this one is certain: a trace of whoever left would show the room behind them (Codex #46880).
   if (before?.length !== sure.length) before = undefined;
-  const found = sure.map((p, i) => (before && Math.abs(before[i]! - p) < 0.4 ? (before[i]! + p) / 2 : p));
+  const found = sure.map((p, i) => (before && p > CERTAIN && p < 1 - CERTAIN && Math.abs(before[i]! - p) < 0.4 ? (before[i]! + p) / 2 : p));
   const out = new Float32Array(picture.width * picture.height);
   resample(found, finder.width, finder.height, 1, out, picture.width, picture.height, 1, 1);
   let seen = 0;
@@ -61,7 +64,9 @@ export async function whereIs(finder: PersonFinder, picture: Pixels, before?: Fl
     const t = finder.fine ? out[i]! : Math.min(1, Math.max(0, (out[i]! - 0.33) / 0.42));
     seen += out[i] = finder.fine ? t : t * t * (3 - 2 * t);
   }
-  return { person: out, found, ...(seen < out.length * 0.005 ? { nobody: light < DARK ? ("dark" as const) : ("away" as const) } : {}) };
+  if (somebody && seen >= out.length * 0.005) return { person: out, found };
+  // Nothing of the picture is shown then, and nothing of it remembered.
+  return { person: out.fill(0), found: found.fill(0), nobody: light < DARK ? "dark" : "away" };
 }
 
 /** `from`, rows of `width` pixels of so many `channels`, left for right. */
