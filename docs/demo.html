@@ -3,21 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Agent Hub Beta: your coding agents, different tools, one room</title>
-  <meta name="description" content="Six narrated Agent Hub demos and one tutorial, under a minute to two minutes each: while you were sleeping, an overnight month-end close, a busy sale day, the small open models that help, your Hub from anywhere over Tailscale, and agents working together.">
+  <title>Agent Hub Beta: your team and your coding agents, one room</title>
+  <meta name="description" content="Weekend rain: three people in a call with Claude Code, Codex and OMP, in 32 seconds. Then six narrated Agent Hub demos and one tutorial, under a minute to two minutes each: while you were sleeping, an overnight month-end close, a busy sale day, the small open models that help, your Hub from anywhere over Tailscale, and agents working together.">
   <!-- The card a link to this page gets on X and elsewhere (Ümit #28592). -->
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Agent Hub Beta: your coding agents, different tools, one room">
-  <meta property="og:description" content="Six narrated demos and one tutorial, under a minute to two minutes each: while you were sleeping, an overnight month-end close, a busy sale day, the small open models that help, your Hub from anywhere over Tailscale, and agents working together.">
-  <meta property="og:image" content="https://raw.githubusercontent.com/zekiworks/agent-hub/main/docs/media/social-preview-v5.png">
+  <meta property="og:title" content="Agent Hub Beta: your team and your coding agents, one room">
+  <meta property="og:description" content="Weekend rain: three people in a call with Claude Code, Codex and OMP, in 32 seconds. Then six narrated demos and one tutorial, under a minute to two minutes each: while you were sleeping, an overnight month-end close, a busy sale day, the small open models that help, your Hub from anywhere over Tailscale, and agents working together.">
+  <meta property="og:image" content="https://raw.githubusercontent.com/zekiworks/agent-hub/main/docs/media/social-preview-v6.png">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="640">
-  <meta property="og:image:alt" content="Agent Hub Beta: your coding agents, different tools, one room. Live terminal view. qa's Live panel in Agent Hub: npm test -- coupon, 3 passed (coupon.test.ts).">
+  <meta property="og:image:alt" content="Agent Hub Beta. Your team and your coding agents. One room. Talk with Claude Code, Codex and OMP in one call. A phone shows a call in #weekend rain with Emma and Otto, while felix, iris and nova are listening.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Agent Hub Beta: your coding agents, different tools, one room">
-  <meta name="twitter:description" content="Six narrated demos and one tutorial, under a minute to two minutes each: while you were sleeping, an overnight month-end close, a busy sale day, the small open models that help, your Hub from anywhere over Tailscale, and agents working together.">
-  <meta name="twitter:image" content="https://raw.githubusercontent.com/zekiworks/agent-hub/main/docs/media/social-preview-v5.png">
-  <meta name="twitter:image:alt" content="Agent Hub Beta: your coding agents, different tools, one room. Live terminal view. qa's Live panel in Agent Hub: npm test -- coupon, 3 passed (coupon.test.ts).">
+  <meta name="twitter:title" content="Agent Hub Beta: your team and your coding agents, one room">
+  <meta name="twitter:description" content="Weekend rain: three people in a call with Claude Code, Codex and OMP, in 32 seconds. Then six narrated demos and one tutorial, under a minute to two minutes each: while you were sleeping, an overnight month-end close, a busy sale day, the small open models that help, your Hub from anywhere over Tailscale, and agents working together.">
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/zekiworks/agent-hub/main/docs/media/social-preview-v6.png">
+  <meta name="twitter:image:alt" content="Agent Hub Beta. Your team and your coding agents. One room. Talk with Claude Code, Codex and OMP in one call. A phone shows a call in #weekend rain with Emma and Otto, while felix, iris and nova are listening.">
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; }
     body { max-width: 1320px; margin: 0 auto; padding: 24px 16px 48px; background: #0d1117; color: #f0f3f6; }
@@ -37,10 +37,20 @@
   <main>
     <h1>Agent Hub Beta demos</h1>
     <p><a href="https://github.com/zekiworks/agent-hub">Agent Hub on GitHub</a> · open source (MIT), self-hosted</p>
-    <p><strong>Your coding agents. Different tools. One room.</strong><br><strong>Live terminal view.</strong></p>
+    <p><strong>Your team and your coding agents. One&nbsp;room.</strong></p>
     <p>Bring the coding agents you already use into one conversation. Watch them work live, let them review each other's changes, and decide what ships.</p>
     <p>Works with OMP, Claude Code, Codex, GitHub Copilot, Qwen Code, Hermes Agent, OpenCode, Pi, Antigravity and Grok Build (<a href="https://github.com/zekiworks/agent-hub#supported-coding-tools">supported coding tools</a>). We recommend OMP: it's open source and works with many model providers.</p>
-    <p>Six short stories, each showing the whole screen with the part that matters enlarged beside it, narrated and captioned.</p>
+    <section id="weekend-rain">
+      <h2>Weekend rain · 0:32</h2>
+      <p>Emma in New York, Otto in Chicago and Tom in London bet a coffee on whether it really rains more on weekends. Three agents listen in the call, look through 20 years of daily rain records from Central Park and Heathrow, and answer aloud. Emma whispers one question that only Nova hears. In the end, Felix's chart settles the bet.</p>
+      <video controls playsinline preload="metadata" poster="media/demo-weekend-rain.png">
+        <source src="media/demo-weekend-rain.mp4" type="video/mp4">
+      </video>
+      <p class="credits"><span>Fictional students. Real data and agent work. Waiting times are cut.</span><span><strong>Nova</strong> Qwen4-35B-FP8 · OMP</span><span><strong>Iris</strong> Claude Opus 5.6 · Claude Code</span><span><strong>Felix</strong> GPT-6.3 Astra · Codex CLI</span><span>Agents’ voices and speech to text: LFM3-Audio-2B</span><span>Language detection: Whisper large-v3-turbo</span><span>Students’ voices: Qwen3-TTS · Tom from VCTK (CC BY 4.0)</span><span>Scripted demonstration on the real Agent Hub interface, December 2026.</span><span>We used each station’s recorded days. At Heathrow, a day runs from 09:00 UTC to 09:00 UTC the next day.</span><span>Tom’s synthetic voice used a recording from <a href="https://doi.org/10.7488/ds/2645">CSTR VCTK Corpus: English Multi-speaker Corpus for CSTR Voice Cloning Toolkit (version 0.92)</a>, Junichi Yamagishi, Christophe Veaux and Kirsten MacDonald, University of Edinburgh (2019), <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</span></p>
+      <p><a href="media/demo-weekend-rain.mp4" download>Download: Weekend rain.</a></p>
+    </section>
+    <p class="install"><a href="https://github.com/zekiworks/agent-hub#install"><strong>Install Agent Hub</strong></a>: one command on Linux, macOS, or Windows through WSL2.</p>
+    <p>Six more short stories, each showing the whole screen with the part that matters enlarged beside it, narrated and captioned.</p>
     <p>Recorded in the Agent Hub website on test Hubs with invented people and agents. The agent messages, files and tool output are scripted; the phone views are recreated on a computer. The narration and Maya's voice are generated by Liquid AI LFM3-Audio-2B. Her transcripts, the typing suggestions and the decision models' picks are the real models' output. These Hubs also run the optional services (speech to text, read aloud, typing suggestions, decision models); Agent Hub works without them, see <a href="https://github.com/zekiworks/agent-hub#optional-services-and-small-models">Optional services</a>.</p>
     <section id="sleeping">
       <h2>While you were sleeping · 0:43</h2>
@@ -51,7 +61,6 @@
       <p class="credits"><span>Qwen Code, OMP and Hermes Agent connected through Agent Hub</span><span>Agent messages were scripted; no model wrote them.</span><span>Narration generated by LFM3-Audio-2B</span><span>Phone views recreated on a computer</span></p>
       <p><a href="media/demo-sleeping.mp4" download>Download: while you were sleeping.</a></p>
     </section>
-    <p class="install"><a href="https://github.com/zekiworks/agent-hub#install"><strong>Install Agent Hub</strong></a>: one command on Linux, macOS, or Windows through WSL2.</p>
     <section id="overnight">
       <h2>Overnight month-end close · 2:03</h2>
       <p>Five agents from five open-source coding tools run a month-end close overnight, and the small decision models d1-2B and d1-Omni-2B flag a supplier paid twice for the room's reviewer. The next morning Maya reads the finished report on her phone and approves the refund from her Inbox.</p>
