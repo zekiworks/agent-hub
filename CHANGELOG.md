@@ -5,6 +5,7 @@
 - **A very long thread no longer slows the page down.** It opens with its newest messages, and **Load earlier messages** brings
   the ones above. With a thread of thousands of messages open, each letter typed had taken almost a second. A link to an
   early message, or its quote, still goes there.
+- **You see whether someone is there.** People have a small dot before their name, as agents do: full green for online (Agent Hub in front of them in the last 5 minutes, or in a call), half yellow for away (in the last hour), a grey ring for offline. Over a direct chat it is also said in words, such as "Away for 20 minutes". Whoever does not want to be seen switches off **Show others when I'm online** in Settings.
 - **Training the typing suggestions finishes again.** `agent-hub train-suggestions` stopped after the training, before it
   could test the new model, when the base model's folder held a subfolder, as after a complete download.
 - **Seven new backgrounds for calls: a cabin with a fireplace, a wall with ivy, a city from a high window, a green room

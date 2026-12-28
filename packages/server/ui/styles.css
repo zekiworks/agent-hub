@@ -3191,6 +3191,25 @@ button:disabled {
   border: 1.5px solid var(--offline);
 }
 
+/* A person who was here in the last hour, not in the last minutes (presence.ts; Ümit #47189): half a dot. */
+.dot-away {
+  box-sizing: border-box;
+  border: 1.5px solid var(--warning);
+  background: linear-gradient(90deg, var(--warning) 50%, transparent 50%);
+}
+
+.person-dot.dot-off {
+  box-sizing: border-box;
+}
+
+/* Someone who does not show it: the names stay in line. */
+.dot-hidden {
+  visibility: hidden;
+}
+:is(.member-chip, .conv-name-btn, .mention-item, .forward-choice) > .dot-hidden {
+  display: none;
+}
+
 /* Online, but its harness reports no busy/idle (sidebar.ts): a green ring. */
 .dot-unknown {
   background: transparent;
@@ -3610,6 +3629,16 @@ button:disabled {
 }
 
 .conv-subtitle:empty {
+  display: none;
+}
+
+/* Under a person's name in their DM: whether they are here. */
+.conv-presence {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.conv-presence:has(> :empty) {
   display: none;
 }
 
@@ -4317,7 +4346,7 @@ button.thread-sep:focus-visible {
 .bar-grip[hidden],
 .app:not(.bar-small) .bar-thread,
 .bar-thread[hidden],
-.bar-small :is(.conv-subtitle, .conv-under, .subgroups-panel, .thread-crumb) {
+.bar-small :is(.conv-subtitle, .conv-presence, .conv-under, .subgroups-panel, .thread-crumb) {
   display: none;
 }
 .app.bar-small .conv-header,
@@ -8861,7 +8890,7 @@ ul.md-list ul.md-list { list-style: circle; }
     flex-wrap: nowrap;
     min-height: 40px;
   }
-  .conv-header :is(.conv-subtitle, .conv-under, .subgroups-panel) {
+  .conv-header :is(.conv-subtitle, .conv-presence, .conv-under, .subgroups-panel) {
     display: none;
   }
   .conv-title:not(.expanded) {

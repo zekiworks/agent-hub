@@ -58,6 +58,7 @@ import "./attention";
 import { renderSidebar } from "./sidebar";
 import { connectViewer, setLinkStatus } from "./socket";
 import { draftConversation, isCurrent, mergeMessages, participantDisplayName, state, type View } from "./state";
+import { presenceChanged } from "./presence";
 import { flashMessage, fetchMessage, forgetFetched, selectMessage, shownMessage } from "./text";
 import { closePane, enterPlace, refreshPane, restoreState, uncoverChat } from "./pane";
 import { clearAnswersFor } from "./toast";
@@ -505,6 +506,9 @@ function handleFrame(frame: ViewerServerFrame): void {
       break;
     case "published":
       publishedChanged(frame.conversationId);
+      break;
+    case "presence":
+      presenceChanged(frame.people);
       break;
     case "conversations":
       // Members, notifications or a project's settings changed somewhere: who reads which linked bug may have too.

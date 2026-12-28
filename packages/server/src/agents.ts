@@ -268,6 +268,7 @@ export function socketHandlers(ctx: BusContext, calls: Calls): AgentSockets {
         data.agentKey = frame.agentKey;
       }
       hub.addViewer(ws);
+      if (human !== undefined && ctx.presence) ws.send(ctx.presence.frame());
       return;
     }
     if (frame.type === "ping") return sendFrame(ws, { type: "pong", id: typeof frame.id === "number" && Number.isSafeInteger(frame.id) ? frame.id : 0 });
@@ -278,7 +279,10 @@ export function socketHandlers(ctx: BusContext, calls: Calls): AgentSockets {
       const looking = person !== undefined && hub.isLooking(person);
       if (frame.visible === true) data.visibleAt = Date.now();
       else delete data.visibleAt;
-      if (person !== undefined && (frame.visible === true || looking)) ctx.summary?.present(person, frame.visible === true && !looking);
+      if (person !== undefined && (frame.visible === true || looking)) {
+        ctx.summary?.present(person, frame.visible === true && !looking);
+        ctx.presence?.check();
+      }
       return;
     }
     if (frame.type === "seen") {
@@ -452,6 +456,9 @@ export async function postSetting(ctx: BusContext, req: Request): Promise<{ part
   } else if (body.key === "threads" && typeof body.value === "boolean") {
     // Threads on or off for this person in every browser (Ümit #28999).
     settings = { ...participant.settings, threads: body.value };
+  } else if (body.key === "showPresence" && typeof body.value === "boolean") {
+    // Whether others see when this person is here (Ümit #47189).
+    settings = { ...participant.settings, showPresence: body.value };
   } else if (body.key === "bugForm" && isJsonObject(body.value)) {
     // What the Bugs form filed in and assigned to last (Can #31580), and per place how the last bug there was set up
     // (Can #33012); db.ts's parseBugForm keeps what is well formed.
@@ -475,11 +482,13 @@ export async function postSetting(ctx: BusContext, req: Request): Promise<{ part
     ctx.hub.notifyFromChanged(participant.id, notifyFrom);
     return { notifyFrom };
   } else {
-    throw new HttpError(400, "People settings: englishSpeech, voiceLanguage, boolean needsInbox, needsTraining or threads, needsModels (a list of model names), bugForm, or notifyFrom ({sender, level})");
+    throw new HttpError(400, "People settings: englishSpeech, voiceLanguage, boolean needsInbox, needsTraining, threads or showPresence, needsModels (a list of model names), bugForm, or notifyFrom ({sender, level})");
   }
   ctx.db.setSettings(participant.id, settings);
   ctx.hub.broadcastParticipants();
   if (needsChanged) ctx.hub.needsChanged(participant.id);
+  // Switched off: gone from every open page now.
+  if (body.key === "showPresence") ctx.presence?.check();
   return { participant: redactActivity([ctx.hub.toParticipant({ ...participant, settings })])[0]! };
 }
 

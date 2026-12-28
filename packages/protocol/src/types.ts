@@ -53,6 +53,8 @@ export interface AgentSettings {
    * #29001). Absent: what this browser had, else off.
    */
   threads?: boolean;
+  /** People: whether other people see when they are here (PersonPresence; Ümit #47189). Absent means on. */
+  showPresence?: boolean;
   /**
    * People: what the Bugs form last filed a bug in (a project or room) and assigned it to (Can #31580), offered again
    * by the next one, on every device they sign in from; and per place, the assignee and priority of the last bug filed
@@ -1108,6 +1110,16 @@ export type AgentClientFrame =
 
 // ---- Website: WS /ws/viewer ----
 
+/**
+ * Whether a person is here (Ümit #47189). "online": a page of theirs was in front in the last 5 minutes, on any device, or
+ * they are in a call; "away": in the last hour; else "offline". `since`: when a page of theirs last was (not for "online";
+ * absent where that is not known).
+ */
+export interface PersonPresence {
+  state: "online" | "away" | "offline";
+  since?: number;
+}
+
 export type ViewerServerFrame =
   /**
    * `actor`: the person whose own step this notice reports ("✕ Denied by @maya"); their pages do not alert on it.
@@ -1116,6 +1128,11 @@ export type ViewerServerFrame =
    * #38948). Only on that person's own pages: nobody else's frame tells of their choice.
    */
   | { type: "message"; message: Message; conversation: Conversation; actor?: string; where?: DeliveryWhere; following?: true }
+  /**
+   * Who of the people is here, all of them each time, to people's pages only (not to agents). Whoever does not show it
+   * (AgentSettings.showPresence) is left out, which is not the same as offline.
+   */
+  | { type: "presence"; people: Record<string, PersonPresence> }
   /** Conversations changed (members, notifications, a project's settings): refetch GET /api/state. */
   | { type: "conversations" }
   /** A conversation's checklist changed (GET /api/conversations/:id/checklist has it). */

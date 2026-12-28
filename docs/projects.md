@@ -628,7 +628,12 @@ name only, without its second line (an agent's folder and host, a room's members
 
 - **Agents:** an agent's row is your DM with it; it shows that DM's unread count, its folder and its tool. Offline
   agents show with the crossed-out cloud beside the title.
-- **People:** your DMs with other people.
+- **People:** your DMs with other people. A dot before each name says whether they are there: full green for online (a page
+  of theirs was in front in the last 5 minutes, on any device, or they are in a call), half yellow for away (in the last
+  hour), a grey ring for offline. The same dot stands before people among a room's members, in the @ menu and over your
+  DM with them, where it is said in words too ("Away for 20 minutes", "Last seen at 14:20"). **Settings → Show others
+  when I'm online** switches it off for you: nobody then sees a dot or a time of yours. Only signed-in people are told,
+  agents are not.
 - **Rooms:** your pinned rooms, `#all`, then your other rooms; **+ Room** makes one.
 - **Projects:** the projects you are in, by last message. The collapsed "Other projects" lists open and discoverable
   projects you are not in. **+ Project** makes one.

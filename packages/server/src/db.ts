@@ -640,6 +640,7 @@ function parseSettings(json: string): AgentSettings {
   const needsTraining = parsed.needsTraining === true ? true : undefined;
   const needsModels = Array.isArray(parsed.needsModels) && parsed.needsModels.every((m) => typeof m === "string") ? (parsed.needsModels as string[]) : undefined;
   const threads = typeof parsed.threads === "boolean" ? parsed.threads : undefined;
+  const showPresence = typeof parsed.showPresence === "boolean" ? parsed.showPresence : undefined;
   // Kept since #31580 but dropped here on every read, so the form forgot it as soon as the page reloaded (Can #33012).
   const bugForm = parseBugForm(parsed.bugForm);
   const notifyFrom = parseNotifyFrom(parsed.notifyFrom);
@@ -652,6 +653,7 @@ function parseSettings(json: string): AgentSettings {
     ...(needsTraining ? { needsTraining } : {}),
     ...(needsModels ? { needsModels } : {}),
     ...(threads !== undefined ? { threads } : {}),
+    ...(showPresence !== undefined ? { showPresence } : {}),
     ...(bugForm ? { bugForm } : {}),
     ...(notifyFrom ? { notifyFrom } : {}),
   };

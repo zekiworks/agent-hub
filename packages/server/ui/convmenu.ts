@@ -10,6 +10,7 @@ import { chooseVoice } from "./agentvoice";
 import { barOneLine, dom, PHONE } from "./dom";
 import { errorText } from "./format";
 import { h } from "./html";
+import { presenceDot } from "./presence";
 import { loadState } from "./loading";
 import { menuKeys } from "./menukeys";
 import { renderAll, renderMessages } from "./render";
@@ -515,7 +516,9 @@ function render(consumed: string[] = []): void {
   const humans = new Set(state.humans);
   for (const id of conv.members) {
     // A renamed agent by its name, its address after it (demo review D2: "ml-train" read as another agent than Trainer).
-    const chip = h("span", "member-chip", memberLabel(id));
+    const chip = h("span", "member-chip");
+    if (humans.has(id)) chip.append(presenceDot(id));
+    chip.append(memberLabel(id));
     if (member && !humans.has(id)) {
       const x = h("button", "member-remove", "✕");
       x.type = "button";
@@ -598,7 +601,7 @@ function render(consumed: string[] = []): void {
               li.setAttribute("role", "option");
               li.setAttribute("aria-selected", String(i === active));
               const where = p.kind === "human" ? "person" : `agent · ${p.online ? "online" : "offline"}${p.host ? ` · ${p.host.split(".")[0]}` : ""}`;
-              li.append(h("span", "forward-label", memberLabel(p.id)), h("span", "forward-hint", where));
+              li.append(...(p.kind === "human" ? [presenceDot(p.id)] : []), h("span", "forward-label", memberLabel(p.id)), h("span", "forward-hint", where));
               // mousedown, not click: picking must not blur the box first, which would close the list under the finger.
               li.addEventListener("mousedown", (event) => event.preventDefault());
               li.addEventListener("click", () => pick(p.id, false));

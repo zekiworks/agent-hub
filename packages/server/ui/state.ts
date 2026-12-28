@@ -1,5 +1,5 @@
 // The page's shared mutable state (one object, read and written by every module) and the queries over it.
-import { ALL_CONVERSATION_ID, SYSTEM_AGENT_ID, SYSTEM_SOURCE_AGENT_IDS, type Bookmark, type BoxRole, titledName, type Conversation, type ExtensionCommand, type FileRef, type HumanRole, type Message, type NotifyFromChoices, type OwnTask, type Participant, type ReadMarks } from "@agent-bus/protocol";
+import { ALL_CONVERSATION_ID, SYSTEM_AGENT_ID, SYSTEM_SOURCE_AGENT_IDS, type Bookmark, type BoxRole, titledName, type Conversation, type ExtensionCommand, type FileRef, type HumanRole, type Message, type NotifyFromChoices, type OwnTask, type Participant, type PersonPresence, type ReadMarks } from "@agent-bus/protocol";
 import { nameList, sortedUnique } from "./format";
 
 export const UNREAD_ONLY_KEY = "agent-bus.unreadOnly";
@@ -33,6 +33,8 @@ export interface MessageCache {
 }
 
 export interface MentionCandidate {
+  /** One of the people: with a dot whether they are here. */
+  person?: true;
   id: string;
   label: string;
   /** A renamed agent's display name, which also finds it in the @ menu. */
@@ -52,6 +54,8 @@ export type Staged = File | FileRef;
 export const state = {
   me: "",
   humans: [] as string[],
+  /** Who of the people is here, as far as they show it (presence.ts). */
+  presence: {} as Record<string, PersonPresence>,
   participants: [] as Participant[],
   conversations: new Map<string, Conversation>(),
   /** My own bookmarks (Can #11065), newest first: the bus keeps them, only I see them. */

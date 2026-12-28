@@ -10,6 +10,7 @@ import type { ExtensionRuntime } from "./extension-runtime";
 import type { Permissions } from "./permissions";
 import type { Reminders } from "./reminders";
 import { DEFAULT_WAKE_BUDGET } from "./wake-budget";
+import type { Presence } from "./presence";
 import type { Summary } from "./summary";
 import type { WakeQueue } from "./wake-queue";
 
@@ -36,6 +37,8 @@ export class BusContext {
   wakeQueue?: WakeQueue;
   /** The morning summary and each person's time in front (summary.ts); configured after construction, like `extensions`. */
   summary?: Summary;
+  /** Who of the people is here (presence.ts); configured after construction too. */
+  presence?: Presence;
 
   constructor(
     readonly db: BusDatabase,
