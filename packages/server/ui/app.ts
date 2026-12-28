@@ -30,7 +30,7 @@ import { offerPush } from "./pushoffer";
 import { administers, watchUpdates } from "./updates";
 import { loadSignUps } from "./signups";
 import { askProfile } from "./profile";
-import { applyReceipt, keepLinksWhenCopied, markOpenThread, pulseUnread, renderAll, renderMessages, showEmpty, updateSeenLine } from "./render";
+import { applyReceipt, drawBackTo, drawnToEnd, keepLinksWhenCopied, markOpenThread, pulseUnread, renderAll, renderMessages, showEmpty, updateSeenLine } from "./render";
 import { navigate, parseHash, parseThread, takeLatestEntry, threadHash, viewHash } from "./routing";
 import { pushAddress, replaceAddress } from "./nav";
 import { threadsOf, threadsOn } from "./threads";
@@ -109,6 +109,7 @@ async function showStartOf(left: number, id: string): Promise<void> {
     return seq;
   };
   const show = (): boolean => {
+    drawBackTo(start());
     const at = shownMessage(start());
     if (!at) return false;
     holdInView(Number(at.dataset.seq));
@@ -140,8 +141,10 @@ function applyView(view: View, behind?: "list" | "workspace"): void {
   const changed = placeKey(resolved, thread) !== placeKey(state.view, state.thread);
   if (changed && state.view.kind === "conversation") {
     const key = placeKey(state.view, state.thread);
-    if (nearBottom()) readingAt.delete(key);
-    else readingAt.set(key, dom.messageScroll.scrollTop);
+    if (nearBottom()) {
+      readingAt.delete(key);
+      drawnToEnd();
+    } else readingAt.set(key, dom.messageScroll.scrollTop);
   }
   const sameConversation = viewHash(resolved) === viewHash(state.view);
   const left = sameConversation && threadsOn() ? state.thread : undefined;
@@ -342,6 +345,7 @@ hooks.roomSeen = roomSeen;
  */
 async function showMessage(seq: number): Promise<void> {
   if (paneCovers()) closePane();
+  drawBackTo(seq);
   const here = shownMessage(seq);
   if (here) {
     roomInView();
@@ -389,6 +393,7 @@ async function showMessage(seq: number): Promise<void> {
       if (unseen) seenHere.delete(room);
     }
   }
+  drawBackTo(seq);
   const target = shownMessage(seq);
   if (isCurrent(id)) seenHere.add(placeKey(state.view, state.thread));
   if (target) flashMessage(target);

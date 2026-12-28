@@ -10,7 +10,7 @@ import { notify } from "./notify";
 import { notifyFromChanged } from "./notifyfrom";
 import { onScreen } from "./seen";
 import { sendViewer } from "./socket";
-import { appendMessage, applyEarlyReceipts, renderHeader, renderMessages, showEmpty } from "./render";
+import { appendMessage, applyEarlyReceipts, drawEarlier, renderHeader, renderMessages, showEmpty } from "./render";
 import { navigate } from "./routing";
 import { sharedFilesChanged, sharedFilesLoaded } from "./files";
 import { publishedChanged } from "./published";
@@ -332,7 +332,7 @@ async function loadOnce(conversationId: string, refresh: boolean, tries: number)
 }
 
 export async function loadEarlier(): Promise<void> {
-  if (state.view.kind !== "conversation") return;
+  if (state.view.kind !== "conversation" || drawEarlier()) return;
   const id = state.view.id;
   const cache = state.caches.get(id);
   const cursor = earlierCursor(id);
