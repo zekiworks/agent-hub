@@ -4,7 +4,8 @@
 
 - **What is said in a call is light to read.** One person's words stay one line until someone else speaks, their name stands
   only where the speaker changes, and how the words come about is said once, at the top of the call's thread. In the room a
-  call is one quiet line. Older calls look like that too, and agents get fewer and shorter messages.
+  call is one quiet line, also on a page that was open when it began. Older calls look like that too, and agents get fewer
+  and shorter messages.
 - **On a phone an open thread has one way back.** "‹ Back" stood right under ← and did the same; now there is only ←. In a
   thread inside a thread it goes to that thread first, then to the room. The thread's list is in ⋯, **Threads…**.
 - **Share on a video or file says what it does.** On a phone it first gets the file, and may then want a second tap; under a
