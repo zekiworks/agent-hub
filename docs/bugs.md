@@ -56,7 +56,8 @@ related to #m), by @x.`, `Related to #m (#m was a part of this bug), by @x.`.
 
 Nobody is woken by their own change, except a verifier that fixed the bug itself: it is still asked to check it. In
 bulk (many bugs at once) only a newly assigned agent and each fixed bug's verifier and sign-offs are woken. A person is
-notified where an agent is woken. A bug being filed wakes its assignee and collaborators.
+notified where an agent is woken. A bug being filed wakes its assignee and
+collaborators, and one a person files the agents its description @mentions too (Can #46854).
 
 **The people on a bug** hear more (Ümit #44341): its reporter, assignee, collaborators, verifier and those asked for a
 sign-off, as far as they are people and members of its room. Each is notified, once and as of a mention, when a person
