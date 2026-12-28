@@ -46,7 +46,7 @@ import { publishedChanged, publishedMissed } from "./published";
 import "./bar";
 import "./column";
 import { notifyFromChanged } from "./notifyfrom";
-import "./settings";
+import { settingsKnown } from "./settings";
 import "./suggest";
 import "./stats";
 import "./tools";
@@ -708,6 +708,7 @@ async function boot(): Promise<void> {
   restoreState(signedIn);
   void loadAgentRequests();
   if (administers()) void loadSignUps();
+  settingsKnown();
   // Admin page keys rotate hourly. Renew before expiry, even on a page opened just before the hour.
   const refreshKeys = () => void loadAuth().catch(() => undefined);
   setInterval(refreshKeys, KEY_REFRESH_MS);

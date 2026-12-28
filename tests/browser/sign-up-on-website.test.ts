@@ -189,6 +189,27 @@ for (const width of [1280, 390]) {
   }, 60_000);
 }
 
+browserTest("Settings opened while the page still loads says so and fills in by itself, the administrator's part too", async () => {
+  const admin = await maya(hubOf(true, false));
+  const answer = Promise.withResolvers<void>();
+  await admin.page.route("**/api/state*", async (route) => {
+    await answer.promise;
+    await route.continue();
+  });
+  await admin.page.reload({ waitUntil: "commit" });
+  await admin.page.waitForFunction(() => {
+    document.getElementById("settings-btn")?.click();
+    return document.querySelector<HTMLDialogElement>("#settings-dialog")?.open;
+  });
+  const settings = admin.page.locator("#settings-dialog");
+  await settings.getByText("Loading…").waitFor({ timeout: 5_000 });
+  answer.resolve();
+  await settings.locator(".sign-up-setting input:enabled").waitFor({ timeout: 10_000 });
+  await settings.getByRole("heading", { name: "Who may notify me" }).waitFor({ timeout: 5_000 });
+  expect(await settings.getByText("Loading…").count()).toBe(0);
+  expect(admin.errors).toEqual([]);
+}, 60_000);
+
 browserTest("many at once: a machine's request first, then two cards and how many more wait, none over another, all within reach", async () => {
   const hub = hubOf();
   for (const name of ["ann", "bob", "cem", "dia", "eli"]) {
