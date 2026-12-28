@@ -862,19 +862,31 @@ export class Hub {
   /** Delivers a new message to its connected recipients and shows it to the viewers; where it is (whereOf). */
   publishMessage(message: Message, conversation: Conversation, actor?: string): DeliveryWhere | undefined {
     this.handToAgents(message, conversation);
-    return this.publishUnfinished(message, conversation, actor);
+    return this.publish(message, conversation, actor);
   }
 
-  /** `message` to its connected recipients but `except`; one shown while it still grew (publishUnfinished) comes whole. */
-  handToAgents(message: Message, conversation: Conversation, except?: string): void {
+  /**
+   * Messages still growing (publishUnfinished): no agent gets one, not on connecting either, whose receipt would then
+   * stand for words it never had (Codex #46655). Not kept: after a restart nothing grows, and each is handed over whole.
+   */
+  readonly unfinished = new Set<number>();
+
+  /** `message`, finished, to its connected recipients, or to those of `only`. */
+  handToAgents(message: Message, conversation: Conversation, only?: (id: string) => boolean): void {
+    this.unfinished.delete(message.seq);
     for (const { to, session } of message.receipts) {
-      const recipient = to === except ? null : this.db.getParticipant(to);
+      const recipient = only?.(to) === false ? null : this.db.getParticipant(to);
       if (recipient) this.deliver(this.deliveryTargets(to, session), message, conversation, recipient);
     }
   }
 
   /** Shows a new message to the viewers while more may join it: a line of a call (call-text.ts). Its agents wait for handToAgents. */
   publishUnfinished(message: Message, conversation: Conversation, actor?: string): DeliveryWhere | undefined {
+    this.unfinished.add(message.seq);
+    return this.publish(message, conversation, actor);
+  }
+
+  private publish(message: Message, conversation: Conversation, actor?: string): DeliveryWhere | undefined {
     const where = this.whereOf(message, conversation);
     const followers = this.followersOf(message, conversation);
     this.showMessage(message, conversation, actor, where, followers);

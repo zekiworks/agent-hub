@@ -154,6 +154,7 @@ export function socketHandlers(ctx: BusContext, calls: Calls): AgentSockets {
       for (let fromSeq = 0; ; ) {
         const page = db.backlogFor(participant.id, deliveredSeq, BACKLOG_LIMIT, fromSeq);
         for (const message of page) {
+          if (hub.unfinished.has(message.seq)) continue;
           let conversation = conversations.get(message.conversationId);
           if (!conversation) {
             conversation = db.getConversation(message.conversationId) ?? undefined;
