@@ -638,7 +638,10 @@ let started = false;
 /** The page knows who I am and what this Hub has: Settings opened before that fills in. */
 export function settingsKnown(): void {
   started = true;
-  if (dom.settingsDialog.open) render();
+  if (!dom.settingsDialog.open) return;
+  render();
+  // Its ✕ had the focus, as in any opening, and is a new one now (Codex #47408).
+  dom.settingsDialog.querySelector<HTMLElement>(".dialog-x")?.focus();
 }
 
 /** `sender`: opened at their row of Who may notify me (a DM's ⋯). */
