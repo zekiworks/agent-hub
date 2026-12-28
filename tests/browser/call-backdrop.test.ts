@@ -573,3 +573,79 @@ browserTest("what stands behind me is chosen in Settings before a call, and duri
     await eda.context.close();
   }
 }, 60_000);
+
+browserTest("a photo behind me is there from the first picture on, however late it comes; where it does not come at all the leaf hides the room (Can #46852)", async () => {
+  const [cem, eda, ada] = [await open("cem"), await open("eda"), await open("ada")];
+  const { page } = eda;
+  try {
+    await page.route("**/cabin.jpg", async (route) => {
+      await Bun.sleep(2500);
+      await route.continue();
+    });
+    await button(page, "Call cem").click({ timeout: 10_000 });
+    await button(cem.page, "Join").click({ timeout: 10_000 });
+    const choose = async (name: string): Promise<void> => {
+      await button(page, "Background").click();
+      await page.getByRole("menuitemradio", { name }).click();
+    };
+    // Two places beside her, a few pixels wide: in the last picture of her, and in the photo.
+    const beside = (of: "seen" | "photo"): Promise<number[]> =>
+      cem.page.evaluate(async (of) => {
+        const canvas = document.createElement("canvas");
+        [canvas.width, canvas.height] = [320, 240];
+        const pen = canvas.getContext("2d")!;
+        const image = new Image();
+        image.src = "/cabin.jpg";
+        if (of === "photo") await image.decode();
+        pen.drawImage(of === "photo" ? image : document.querySelector<HTMLCanvasElement>(".call-picture canvas")!, 0, 0, 320, 240);
+        return [[36, 72], [285, 18]].flatMap(([x, y]) => {
+          const { data } = pen.getImageData(x!, y!, 8, 8);
+          return [0, 1, 2].map((c) => Math.round(data.reduce((sum, v, i) => (i % 4 === c ? sum + v : sum), 0) / 64));
+        });
+      }, of);
+
+    // The room first, to know it; then the photo, which takes 2.5 s to come.
+    await button(page, "Camera on").click();
+    await cem.page.locator(".call-picture:not(.blank)", { hasText: "eda" }).waitFor({ timeout: 10_000 });
+    await Bun.sleep(500);
+    const room = (await seenBy(cem.page)).at(-1)!;
+    await button(page, "Camera off").click();
+    await choose("Cabin with a fireplace");
+    await Bun.sleep(500);
+    await seenBy(cem.page);
+    await button(page, "Camera on").click();
+    await Bun.sleep(1200);
+    expect(await seenBy(cem.page)).toEqual([]);
+    await cem.page.locator(".call-picture:not(.blank)", { hasText: "eda" }).waitFor({ timeout: 10_000 });
+    await Bun.sleep(1000);
+    const seen = await seenBy(cem.page);
+    expect(seen.length).toBeGreaterThan(3);
+    expect(seen.filter((p) => apart(p.slice(0, 6), room.slice(0, 6)) < 40)).toEqual([]);
+    expect(apart(await beside("seen"), await beside("photo"))).toBeLessThan(20);
+    // She is in it.
+    expect(apart(seen.at(-1)!.slice(6), room.slice(6))).toBeLessThan(40);
+    if (process.env.SHOTS) {
+      await cem.page.screenshot({ path: `${process.env.SHOTS}/cabin.png` });
+      await page.locator("#settings-btn").click();
+      await page.getByRole("radio", { name: "Cabin with a fireplace" }).scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${process.env.SHOTS}/cabin-settings.png` });
+      await page.keyboard.press("Escape");
+    }
+
+    // Someone else, whose page never gets the photo.
+    await ada.page.route("**/cabin.jpg", (route) => route.abort());
+    await ada.page.evaluate(() => localStorage.setItem("agent-bus.backdrop", "cabin"));
+    await button(page, "Hang up").click();
+    await button(ada.page, "Call cem").click({ timeout: 10_000 });
+    await button(cem.page, "Join").click({ timeout: 10_000 });
+    await seenBy(cem.page);
+    await button(ada.page, "Camera on").click({ timeout: 10_000 });
+    await cem.page.waitForFunction(() => (window as unknown as { seen: Seen }).seen.corners.length > 5, undefined, { timeout: 10_000 });
+    const without = await seenBy(cem.page);
+    expect(without.filter((p) => apart(p.slice(0, 6), room.slice(0, 6)) < 40)).toEqual([]);
+    expect(apart(await beside("seen"), [31, 43, 38, 33, 46, 41])).toBeLessThan(12);
+    expect([...cem.errors, ...eda.errors, ...ada.errors]).toEqual([]);
+  } finally {
+    for (const who of [cem, eda, ada]) await who.context.close();
+  }
+}, 60_000);

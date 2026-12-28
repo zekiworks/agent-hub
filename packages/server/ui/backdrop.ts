@@ -8,13 +8,14 @@ import type { Pixels } from "./dressing";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { Pace } from "./pace";
-import { drawLeaf } from "./wallpapers";
+import { wallpaper as wallpaperOf, type Draw } from "./wallpapers";
 
 const KEY = "agent-bus.backdrop";
 const CHOICES = [
   ["none", "None"],
   ["blur", "Blur my room"],
   ["leaf", "Plain, with a leaf"],
+  ["cabin", "Cabin with a fireplace"],
 ] as const;
 type Backdrop = (typeof CHOICES)[number][0];
 
@@ -116,6 +117,10 @@ export function dress(view: HTMLVideoElement, aim: () => number, shownPeople: ()
   let shown: number[] = [];
   let nobody = 0;
   nobodyNote.hidden = true;
+  /** Draws the wallpaper; undefined while its photo loads, and no picture is taken before it is there. */
+  let draw: Draw | undefined;
+  const papered = choice !== "none" && choice !== "blur";
+  if (papered) void wallpaperOf(choice).then((it) => (draw = it));
 
   const take = (): void => {
     try {
@@ -127,6 +132,7 @@ export function dress(view: HTMLVideoElement, aim: () => number, shownPeople: ()
   };
   const pace = new Pace(take);
   const capture = (): void => {
+    if (papered && !draw) return pace.in(STEPS[0].ms / 4);
     const again = view.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || view.videoWidth === 0 || view.currentTime === takenOf;
     if (again) return pace.in(STEPS[k]!.ms / 4);
     // One larger than it keeps up with may still be asked for.
@@ -148,8 +154,8 @@ export function dress(view: HTMLVideoElement, aim: () => number, shownPeople: ()
       size = `${width} ${height}`;
       took = made = 0;
       wallpaper = null;
-      if (choice === "leaf") {
-        drawLeaf(pen, width, height);
+      if (draw) {
+        draw(pen, width, height);
         wallpaper = pixels();
       }
     }
@@ -286,7 +292,7 @@ function preview(id: Backdrop): HTMLCanvasElement {
   const canvas = h("canvas", `backdrop-preview${id === "blur" ? " blurred" : ""}`);
   canvas.setAttribute("aria-hidden", "true");
   [canvas.width, canvas.height] = [STEPS[0].side, (STEPS[0].side * 3) / 4];
-  if (id === "leaf") drawLeaf(canvas.getContext("2d")!, canvas.width, canvas.height);
+  if (id !== "none" && id !== "blur") void wallpaperOf(id).then((draw) => draw(canvas.getContext("2d")!, canvas.width, canvas.height));
   return canvas;
 }
 
