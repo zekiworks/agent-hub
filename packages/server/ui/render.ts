@@ -189,6 +189,41 @@ function renderSubgroups(conv: Conversation): void {
 /** The conversation and thread whose messages are drawn. */
 let drawnView: string | undefined;
 
+/**
+ * A thread comes whole (loadChain), however long, but only its newest messages are drawn: with the 3,200 of a real one the
+ * page had 284,000 elements, each letter typed took 0.8 s and nothing answered a click (Ümit #47142).
+ */
+const DRAWN = 150;
+/** So many more with each "Load earlier messages". */
+const DRAWN_MORE = 300;
+/** Of each thread opened: how many of its first messages are not drawn. */
+const undrawn = new Map<string, number>();
+const viewKey = (id: string): string => `${id}/${state.thread}`;
+
+/** Draws more of the open thread above; false when all of it is. */
+export function drawEarlier(): boolean {
+  const count = state.view.kind === "conversation" && drawnView === viewKey(state.view.id) && undrawn.get(drawnView);
+  if (!count) return false;
+  undrawn.set(drawnView!, Math.max(0, count - DRAWN_MORE));
+  renderMessages();
+  return true;
+}
+
+/** Before going to message `seq`: it is drawn, with a few before it, if it is one of the open thread's. */
+export function drawBackTo(seq: number): void {
+  if (state.view.kind !== "conversation" || drawnView !== viewKey(state.view.id)) return;
+  const count = undrawn.get(drawnView);
+  const at = count ? displayed(state.caches.get(state.view.id)?.messages ?? []).shown.findIndex((m) => m.seq === seq) : -1;
+  if (at < 0 || at >= count!) return;
+  undrawn.set(drawnView, Math.max(0, at - 20));
+  renderMessages();
+}
+
+/** Leaving the open thread at its newest message: next time only the newest are drawn again. */
+export function drawnToEnd(): void {
+  if (drawnView !== undefined) undrawn.delete(drawnView);
+}
+
 export function showEmpty(text: string): void {
   drawnView = undefined;
   dom.messageList.replaceChildren();
@@ -208,7 +243,7 @@ export function renderMessages(changed: "all" | "messages" = "all"): void {
   const view = state.view;
   // The same messages, some changed: not under a finger that scrolls them (Ümit #40923). Another room or thread: at once.
   if (swiping()) {
-    if (view.kind === "conversation" && drawnView === `${view.id}/${state.thread}`) return whenStill(redraw);
+    if (view.kind === "conversation" && drawnView === viewKey(view.id)) return whenStill(redraw);
     stopSwipe(redraw, followOn);
   }
   if (view.kind === "draft") {
@@ -281,7 +316,10 @@ export function renderMessages(changed: "all" | "messages" = "all"): void {
   // The browser keeps a view in place by a node it showed, which may be drawn anew here. Taken before anything changes.
   const place = nearBottom() ? undefined : readingPlace();
   renderCrumb(view.id, inThread ? shown[0] : undefined, threads, cache.messages);
-  dom.loadEarlier.hidden = !cache.hasEarlier || !!inThread;
+  const key = viewKey(view.id);
+  if (inThread && !undrawn.has(key)) undrawn.set(key, shown.length > DRAWN * 1.5 ? shown.length - DRAWN : 0);
+  const skip = inThread ? undrawn.get(key)! : 0;
+  dom.loadEarlier.hidden = inThread ? skip === 0 : !cache.hasEarlier;
   // In a thread (not a sub-thread: one level), each message but its first can start a sub-thread (Ümit #23979), except
   // those a sub-thread already starts below.
   branchFrom = inThread && threads && !threads.parentOf.has(state.thread!) ? state.thread : undefined;
@@ -295,13 +333,13 @@ export function renderMessages(changed: "all" | "messages" = "all"): void {
   }
 
   const nodes: HTMLElement[] = [];
-  const drawn = changed === "messages" && drawnView === `${view.id}/${state.thread}` ? rowsDrawn() : undefined;
+  const drawn = changed === "messages" && drawnView === viewKey(view.id) ? rowsDrawn() : undefined;
   let lastDay = "";
   let previous: Message | undefined;
   // A thread folded under its first message (in the room; a sub-thread in its thread) sits at its newest reply: its day
   // is that reply's, and it starts a block of its own.
   const isThread = (m: Message) => foldsThread(m, threads);
-  for (const message of shown) {
+  for (const message of skip ? shown.slice(skip) : shown) {
     const at = activeAt(message, threads);
     const day = dayKey(at);
     if (day !== lastDay) {
@@ -332,7 +370,7 @@ export function renderMessages(changed: "all" | "messages" = "all"): void {
   const last = shown.at(-1);
   seenLine(last && !isThread(last) ? last : undefined, nodes.at(-1));
   putRows(nodes);
-  drawnView = `${view.id}/${state.thread}`;
+  drawnView = key;
   if (place) keepPlace(place);
   markOpenThread(threads);
   renderSpeaking();
@@ -472,7 +510,7 @@ export function appendMessage(message: Message): boolean {
   const { shown, threads } = displayed(messages);
   if (shown.at(-1)?.seq !== message.seq) {
     // For another thread than the open one and its sub-threads: nothing here changes (Ümit #42129).
-    if (threads && state.thread !== undefined && drawnView === `${view.id}/${state.thread}`) {
+    if (threads && state.thread !== undefined && drawnView === viewKey(view.id)) {
       const its = threads.rootOf.get(message.seq) ?? message.threadId ?? message.seq;
       if (its !== state.thread && message.threadId !== state.thread && threads.parentOf.get(its) !== state.thread) return true;
     }
@@ -1384,6 +1422,7 @@ function renderQuote(quote: Quote): HTMLButtonElement {
       there.classList.add("msg-flash");
       return;
     }
+    drawBackTo(quote.seq);
     const target = shownMessage(quote.seq);
     if (target) flashMessage(target);
     else if (quote.moved) void hooks.showMessage(quote.seq);
