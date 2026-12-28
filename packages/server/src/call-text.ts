@@ -226,6 +226,9 @@ export class CallText {
     if (this.root !== undefined && conversation) {
       this.ctx.db.setThreadTitle(room, this.root, callTitle(new Date()), SYSTEM_AGENT_ID);
       this.ctx.hub.conversationsChanged();
+      // Pages open in the room had it before it was titled, and would list every line of the call there (Can #46813).
+      const titled = this.ctx.db.getMessage(this.root);
+      if (titled) this.ctx.hub.messageChanged(titled, conversation);
     }
   }
 

@@ -762,6 +762,49 @@ browserTest("📞 in a room says that it is written down, calls the room, and op
   }
 }, 60_000);
 
+browserTest("in a room open since before the call, what is said stays in the call's thread, for who called and for who did not join (Can #46813)", async () => {
+  await Bun.sleep(1500);
+  const room = (await post(hub, "/api/messages", "can", { from: "can", to: "#harbour", text: "the harbour room" })).message.conversationId;
+  await post(hub, `/api/conversations/${room}/members`, "can", { from: "can", ids: ["umit", "zarife"] });
+  for (const id of ["can", "umit"]) await post(hub, "/api/settings", id, { from: id, key: "threads", value: true });
+  const [can, umit, zarife] = [await open("can"), await open("umit"), await open("zarife")];
+  try {
+    for (const { page } of [can, umit]) {
+      await page.evaluate((hash) => void (location.hash = hash), `#/c/${room}`);
+      await page.locator("#message-list .msg", { hasText: "the harbour room" }).waitFor({ timeout: 10_000 });
+    }
+    // He speaks for a second, and pauses.
+    await can.page.evaluate(() => {
+      navigator.mediaDevices.getUserMedia = async () => {
+        const audio = new AudioContext();
+        const [tone, loud, out] = [audio.createOscillator(), audio.createGain(), audio.createMediaStreamDestination()];
+        tone.connect(loud).connect(out);
+        tone.start();
+        for (let s = 0; s < 60; s += 2.5) loud.gain.setValueAtTime(0.2, s).setValueAtTime(0, s + 1);
+        return out.stream;
+      };
+    });
+    await button(can.page, "Call people in this room").click({ timeout: 10_000 });
+    await can.page.getByRole("dialog").filter({ hasText: "is written into this room" }).getByRole("button", { name: "Call", exact: true }).click({ timeout: 5000 });
+    await umit.page.getByRole("alertdialog", { name: /can is calling #harbour/ }).getByRole("button", { name: "Not now" }).click({ timeout: 10_000 });
+    await zarife.page.getByRole("alertdialog", { name: /can is calling #harbour/ }).getByRole("button", { name: "Join" }).click({ timeout: 10_000 });
+    // Over the messages the call shows what is written of him; the room lists only that a call began.
+    await can.page.locator("#call-feed .call-said", { hasText: "we ship on friday" }).first().waitFor({ timeout: 20_000 });
+    for (const { page } of [can, umit]) {
+      const thread = page.locator("#message-list").getByText(/↳ Call, /).first();
+      await thread.waitFor({ timeout: 5000 });
+      expect(await page.locator("#message-list .msg-call .msg-text").allInnerTexts()).toEqual(["📞 can started a call in this room."]);
+      if (process.env.SHOTS && page === umit.page) await page.screenshot({ path: `${process.env.SHOTS}/live-room.png` });
+      await thread.click({ timeout: 5000 });
+      await page.locator("#message-list .call-spoken", { hasText: "we ship on friday" }).first().waitFor({ timeout: 5000 });
+    }
+    expect([...can.errors, ...umit.errors, ...zarife.errors]).toEqual([]);
+  } finally {
+    for (const id of ["can", "umit"]) await post(hub, "/api/settings", id, { from: id, key: "threads", value: false });
+    for (const { context } of [can, umit, zarife]) await context.close();
+  }
+}, 60_000);
+
 browserTest("on a phone the call window shows a room's seven agents without scrolling, and its paragraphs folded under one line (Ümit #41576, #41578)", async () => {
   const agents = await Promise.all(["antigravity-benchmark", "compactor", "hermes", "logic", "message-bus", "zeki", "tester"].map((name) => connectAgent(hub, name)));
   const { message } = await post(hub, "/api/messages", "can", { from: "can", to: "#many-agents", text: "seven agents here" });
