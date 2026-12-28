@@ -1290,8 +1290,8 @@ picture's upper corner.
 
 - **Behind you** (the Background button beside the camera button, also while the camera is off, or Settings → **Behind you
   in calls**, before and after a call too): your room as it is, blurred, or hidden completely: by a plain dark
-  background with a small leaf in the corner, by a cabin with a fireplace, a wall with ivy, a city from a high window, or a green
-  room with candles. It is one choice, kept in this browser. A photo
+  background with a small leaf in the corner, by a cabin with a fireplace, a wall with ivy, a city from a high window, a green
+  room with candles, a spaceship over Mars, shelves full of books, or a whiteboard. It is one choice, kept in this browser. A photo
   is loaded from the Hub when it is chosen, and your camera's first picture waits for it; where it does not come, the leaf
   stands in for it. The person is found
   on your own device; nothing goes elsewhere for it. A small network of Google's MediaPipe (`person.bin`, 0.2 MB) starts at
