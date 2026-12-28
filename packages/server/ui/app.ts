@@ -20,7 +20,7 @@ import "./group";
 import { hooks } from "./hooks";
 import { setIcon } from "./icons";
 import { applyActivity, applyLiveDenied, setLiveAgents, syncWatch } from "./live";
-import { knownUntil, loadChain, loadEarlierUntil, loadMessages, loadState, missedBanners, movedDuringLoad, namedByEdit, newestLoaded, receive, threadsMoved } from "./loading";
+import { chainLoaded, knownUntil, loadChain, loadEarlierUntil, loadMessages, loadState, missedBanners, movedDuringLoad, namedByEdit, newestLoaded, receive, threadsMoved } from "./loading";
 import { loadAgentRequests } from "./machines";
 import { closeMention, refreshMention } from "./mentions";
 import { setDetails, setPhoneList, wasBehind } from "./phones";
@@ -376,7 +376,11 @@ async function showMessage(seq: number): Promise<void> {
   } else roomInView();
   await loadEarlierUntil(id, seq);
   // With threads on a room loads only a thread's first message (Can #29928): a reply comes with its whole thread.
-  if (threadsOn() && found.message.threadId !== undefined && !state.caches.get(id)?.messages.some((m) => m.seq === seq)) await loadChain(id, seq);
+  // Also when this reply came by itself while the page was open: its thread is drawn once it is there whole (Codex #47236).
+  if (threadsOn() && found.message.threadId !== undefined) {
+    const cached = state.caches.get(id)?.messages.find((m) => m.seq === seq);
+    if (!cached || !chainLoaded(id, cached)) await loadChain(id, seq);
+  }
   // With threads on, a message folded into a thread opens that thread (a sub-thread's, the sub-thread); a room message,
   // the room (Can #14203).
   const cache = state.caches.get(id);
