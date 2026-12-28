@@ -20,6 +20,8 @@ type Backdrop = (typeof CHOICES)[number][0];
 
 /** None could be put in: this page goes on without, the choice stays for the next one. */
 let broken = false;
+/** The finer cut-out was tried on this page and does not work here: it is not tried with each choice again. */
+let plain = false;
 
 /** My camera takes another choice at once. */
 let changed = (): void => undefined;
@@ -153,7 +155,7 @@ export function dress(view: HTMLVideoElement, aim: () => number, shownPeople: ()
     }
     pen.drawImage(view, 0, 0, width, height);
     const picture = pixels();
-    worker.postMessage({ picture, mirrored: view.classList.contains("mirrored"), ...(wallpaper === undefined ? {} : { wallpaper }) } satisfies DressJob, [picture.data.buffer]);
+    worker.postMessage({ picture, mirrored: view.classList.contains("mirrored"), plain, ...(wallpaper === undefined ? {} : { wallpaper }) } satisfies DressJob, [picture.data.buffer]);
   };
   const put = (canvas: HTMLCanvasElement, { width, height, data }: Pixels): void => {
     canvas.width = width;
@@ -163,6 +165,7 @@ export function dress(view: HTMLVideoElement, aim: () => number, shownPeople: ()
   worker.onmessage = ({ data: dressed }: MessageEvent<Dressed>) => {
     if (closed) return;
     if (dressed === "failed") return fail();
+    plain ||= !!dressed.plain;
     try {
       put(others, dressed.others);
       put(dressedView, dressed.mine ?? dressed.others);

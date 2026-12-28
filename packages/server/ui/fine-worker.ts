@@ -31,12 +31,13 @@ self.onmessage = async ({ data: job }) => {
 };
 
 async function start(upright: boolean): Promise<void> {
+  const kind = TIER_CONFIG.medium!;
+  const [width, height] = upright ? [kind.canvasRes.h, kind.canvasRes.w] : [kind.canvasRes.w, kind.canvasRes.h];
+  // Before the 7 MB are loaded: without one they are for nothing.
+  const chip = WebGLBackend.create({ canvas: new OffscreenCanvas(width, height), dtype: "f16" });
   const res = await fetch("/person-fine.bin");
   if (!res.ok) throw new Error(`person-fine.bin: HTTP ${res.status}`);
   const { base, wrapper } = loadWeightsFromBinary(await res.arrayBuffer()) as unknown as { base: never; wrapper: never };
-  const kind = TIER_CONFIG.medium!;
-  const [width, height] = upright ? [kind.canvasRes.h, kind.canvasRes.w] : [kind.canvasRes.w, kind.canvasRes.h];
-  const chip = WebGLBackend.create({ canvas: new OffscreenCanvas(width, height), dtype: "f16" });
   const input = chip.ops.Input(height, width);
   const network = new TierModel(chip, input.output, base, wrapper, kind.wrapper, kind.base);
   const bytes = new ImageData(width, height);
@@ -51,7 +52,13 @@ async function start(upright: boolean): Promise<void> {
     picture.close();
     // It would read nothing but zeros from then on.
     if (chip.gl.isContextLost()) throw new Error("The graphics chip was taken away");
-    return Float32Array.from({ length: width * height }, (_, i) => out[i * 4]!);
+    const person = new Float32Array(width * height);
+    for (let i = 0; i < person.length; i++) {
+      const much = out[i * 4]!;
+      if (!Number.isFinite(much)) throw new Error("The graphics chip gives no numbers");
+      person[i] = Math.min(1, Math.max(0, much));
+    }
+    return person;
   };
   const times: number[] = [];
   for (let i = 0; i <= TRIES; i++) {
