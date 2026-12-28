@@ -1291,8 +1291,9 @@ picture's upper corner.
 - **Behind you** (the Background button beside the camera button, also while the camera is off, or Settings → **Behind you
   in calls**, before and after a call too): your room as it is, blurred, or a plain dark background with a small
   leaf in the corner, which hides the room completely. It is one choice, kept in this browser. The person is found
-  on your own device, by a small network of Google's MediaPipe (`person.bin`, 0.2 MB, loaded once a background is chosen);
-  nothing goes elsewhere for it. The others get only pictures with the background in: should it fail, your camera goes
+  on your own device; nothing goes elsewhere for it. A small network of Google's MediaPipe (`person.bin`, 0.2 MB) starts at
+  once. A finer one, Longpipe's (`person-fine.bin`, 7 MB, kept by the browser), takes over after a few seconds where the
+  device's graphics chip is quick enough for it: it follows hair, where the first cuts a hard edge. The others get only pictures with the background in: should it fail, your camera goes
   off, and says so.
 - **Everyone** in a call can have theirs on, 8 at most.
 - **Who sees whom** follows the sound: nobody sees a person before that person's page has shown their name, nor a picture

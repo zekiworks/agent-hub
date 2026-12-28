@@ -33,7 +33,7 @@ const DARK = 40 / 255;
  * For each pixel of `picture` how much of it is the `person`, 0 to 1. `found`: how surely each of the network's pixels is,
  * for the next picture's `before`. `nobody`: there is no person, for want of light or of one.
  */
-export function whereIs(finder: PersonFinder, picture: Pixels, before?: Float32Array): { person: Float32Array; found: Float32Array; nobody?: "dark" | "away" } {
+export async function whereIs(finder: PersonFinder, picture: Pixels, before?: Float32Array): Promise<{ person: Float32Array; found: Float32Array; nobody?: "dark" | "away" }> {
   // Stretched to the network's shape: with bars beside an upright picture it found the person less well (0.83 of the
   // area right, not 0.96).
   const small = new Float32Array(finder.width * finder.height * 3);
@@ -44,21 +44,22 @@ export function whereIs(finder: PersonFinder, picture: Pixels, before?: Float32A
     return times === 1 ? small : small.map((value) => Math.min(1, value * times));
   };
   // The finder gives the same array each time.
-  let sure: Float32Array = finder.find(lit(LIGHT)).slice();
+  let sure: Float32Array = (await finder.find(lit(LIGHT))).slice();
   if (light < LESS_LIGHT) {
-    const again = mirror(finder.find(mirror(lit(LESS_LIGHT), finder.width, 3)), finder.width, 1);
+    const again = mirror(await finder.find(mirror(lit(LESS_LIGHT), finder.width, 3)), finder.width, 1);
     sure = sure.map((p, i) => Math.min(p, again[i]!));
   }
   if (sure.reduce((count, p) => count + (p >= SURE ? 1 : 0), 0) < sure.length * SURE_PART) sure.fill(0);
-  // Half of what was there before, where little changed: an edge that is unsure would flicker.
+  // Half of what was there before, where little changed: an edge that is unsure would flicker. Another finder's says nothing.
+  if (before?.length !== sure.length) before = undefined;
   const found = sure.map((p, i) => (before && Math.abs(before[i]! - p) < 0.4 ? (before[i]! + p) / 2 : p));
   const out = new Float32Array(picture.width * picture.height);
   resample(found, finder.width, finder.height, 1, out, picture.width, picture.height, 1, 1);
-  // What is less than a third sure is room, more than three quarters is person; smooth between.
   let seen = 0;
   for (let i = 0; i < out.length; i++) {
-    const t = Math.min(1, Math.max(0, (out[i]! - 0.33) / 0.42));
-    seen += out[i] = t * t * (3 - 2 * t);
+    // What the plain finder is less than a third sure of is room, more than three quarters is person; smooth between.
+    const t = finder.fine ? out[i]! : Math.min(1, Math.max(0, (out[i]! - 0.33) / 0.42));
+    seen += out[i] = finder.fine ? t : t * t * (3 - 2 * t);
   }
   return { person: out, found, ...(seen < out.length * 0.005 ? { nobody: light < DARK ? ("dark" as const) : ("away" as const) } : {}) };
 }
@@ -115,28 +116,65 @@ export function compose(picture: Pixels, person: Float32Array, behind: Pixels): 
   return { width: picture.width, height: picture.height, data };
 }
 
+/**
+ * `picture` with the room's light taken out where only part of a pixel is the person, as at hair: a bright wall stood round it
+ * as a rim before a dark wallpaper (Can #46849). There the person's colour is taken from near by, and what the pixel then
+ * lacks is added (Forte, "Approximate Fast Foreground Colour Estimation", ICIP 2021).
+ */
+export function cleaned(picture: Pixels, person: Float32Array): Pixels {
+  const { width, height } = picture;
+  // Averages of every other pixel do: a quarter of the work, which a slow computer has no time for.
+  const radius = Math.max(1, Math.round(Math.max(width, height) / 160));
+  const own = smeared(picture, (i) => person[i]!, radius, 1, 2);
+  const room = smeared(picture, (i) => 1 - person[i]!, radius, 1, 2);
+  const data = picture.data.slice();
+  for (let y = 0, i = 0, p = 0; y < height; y++)
+    for (let x = 0; x < width; x++, i++, p += 4) {
+      const a = person[i]!;
+      if (a < 0.01 || a > 0.99) continue;
+      const q = ((y >> 1) * ((width + 1) >> 1) + (x >> 1)) * 4;
+      for (let c = 0; c < 3; c++) {
+        const near = own[q + c]! / own[q + 3]!;
+        data[p + c] = near + a * (data[p + c]! - a * near - (1 - a) * (room[q + c]! / room[q + 3]!));
+      }
+    }
+  return { width, height, data };
+}
+
 /** The room blurred past recognition, without the person: their colours would shine round them. */
-export function blurred({ width, height, data }: Pixels, person: Float32Array): Pixels {
-  const layers = new Float32Array(width * height * 4);
-  for (let i = 0; i < person.length; i++) {
-    // Never quite none, so that there is a colour everywhere.
-    const room = 1.001 - person[i]!;
-    for (let c = 0; c < 3; c++) layers[i * 4 + c] = data[i * 4 + c]! * room;
-    layers[i * 4 + 3] = room;
-  }
-  const radius = Math.round(Math.max(width, height) / 24);
+export function blurred(picture: Pixels, person: Float32Array): Pixels {
+  const { width, height, data } = picture;
   // Three plain averages, one after the other, are nearly a Gaussian one.
-  const other = new Float32Array(layers.length);
-  for (let i = 0; i < 3; i++) {
-    average(layers, other, width, height, 4, width * 4, radius);
-    average(other, layers, height, width, width * 4, 4, radius);
-  }
+  const layers = smeared(picture, (i) => 1 - person[i]!, Math.round(Math.max(width, height) / 24), 3);
   const out = new Uint8ClampedArray(data.length);
   for (let p = 0; p < out.length; p += 4) {
     for (let c = 0; c < 3; c++) out[p + c] = layers[p + c]! / layers[p + 3]!;
     out[p + 3] = 255;
   }
   return { width, height, data: out };
+}
+
+/**
+ * `picture`'s colours, each pixel counting as `much` as given, averaged so many `times`; and, fourth, how much counted there.
+ * Of every so many pixels in a row and rows only one, where `every` says so.
+ */
+function smeared(picture: Pixels, much: (i: number) => number, radius: number, times: number, every = 1): Float32Array {
+  const [width, height] = [Math.ceil(picture.width / every), Math.ceil(picture.height / every)];
+  const layers = new Float32Array(width * height * 4);
+  for (let y = 0, p = 0; y < height; y++)
+    for (let x = 0; x < width; x++, p += 4) {
+      const i = (y * picture.width + x) * every;
+      // Never quite none, so that there is a colour everywhere.
+      const part = much(i) + 0.001;
+      for (let c = 0; c < 3; c++) layers[p + c] = picture.data[i * 4 + c]! * part;
+      layers[p + 3] = part;
+    }
+  const other = new Float32Array(layers.length);
+  for (let i = 0; i < times; i++) {
+    average(layers, other, width, height, 4, width * 4, radius);
+    average(other, layers, height, width, width * 4, 4, radius);
+  }
+  return layers;
 }
 
 /** Each value the average of those up to `radius` before and after it along a line of `length`, `step` apart; the ends go on. */

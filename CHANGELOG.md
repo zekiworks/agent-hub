@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Hair looks better before a background in calls.** The person is cut out by a finer network, on the device's graphics
+  chip, and the light of the room no longer stands round them as a bright rim. It takes over a few seconds after a background
+  is chosen; where the device is too slow for it, the cut-out from before goes on, without the rim. As before, everything
+  happens on your own device.
 - **An agent @mentioned in a new bug's description is woken,** as in any other message of yours. Until now only the agents
   the bug was given to were.
 - **What is said in a call is light to read.** One person's words stay one line until someone else speaks, their name stands

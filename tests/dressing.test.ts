@@ -22,11 +22,11 @@ function room(x: number, y: number, width: number, height: number, light: number
   return { width: 320, height: 240, data };
 }
 
-test("a patch of light in an empty dark room is no person, nor in the pictures after it", () => {
+test("a patch of light in an empty dark room is no person, nor in the pictures after it", async () => {
   // The first two the network, asked once, took for one: half sure of it, and quite sure.
   for (const [name, picture] of [["half sure", room(0, 0, 78, 135, 65)], ["quite sure", room(0, 60, 78, 60, 20)], ["dark", room(0, 0, 0, 0, 0)]] as const) {
-    const first = whereIs(finder, picture);
-    const second = whereIs(finder, picture, first.found);
+    const first = await whereIs(finder, picture);
+    const second = await whereIs(finder, picture, first.found);
     expect([name, Math.max(...first.person), Math.max(...second.person), second.nobody]).toEqual([name, 0, 0, "dark"]);
   }
 });

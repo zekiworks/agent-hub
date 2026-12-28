@@ -80,6 +80,7 @@
       "dependencies": {
         "@agent-bus/protocol": "workspace:*",
         "@noble/hashes": "2.5.1",
+        "longpipe": "0.0.29",
       },
     },
     "packages/universal-mcp": {
@@ -272,6 +273,8 @@
     "libqp": ["libqp@3.0.2", "", {}, "sha512-24oL5vCMpFd6lGLbD3vPrmcAEGFScDPX9eARY8TXsRVBSde93xP2iG7+8pg5M56Yiu9Uy14hCVN1E+yj5LMtyQ=="],
 
     "linkify-it": ["linkify-it@6.1.2", "", { "dependencies": { "uc.micro": "^3.0.0" } }, "sha512-cSnsAHdN6l53Dnq8OWZhivjOtShE/c39QDt891RYmA8KLN9Wt8szHE63V8Z7b2tTADnFnp5/i/Y07DHRzEUnTQ=="],
+
+    "longpipe": ["longpipe@0.0.29", "", {}, "sha512-Bxx8LgsNQ7OtA25m+6kSnOjChu5A0Jl91sxR2KeS6EBCHCxvvpw5ye7x7NeatqT9oGwMEej/KN58oO6luxbXYg=="],
 
     "mailparser": ["mailparser@3.15.6", "", { "dependencies": { "@zone-eu/mailsplit": "5.4.32", "he": "1.2.0", "html-to-text": "10.0.1", "htmlparser2": "10.1.0", "libmime": "5.6.5", "linkify-it": "6.1.2", "nodemailer": "10.6.8", "punycode.js": "2.3.1", "tlds": "1.261.0" } }, "sha512-9cHZQF+MSB/5oFAxvXcsYbrUgW7MXUFaTk+RNecTXK3UawvOHdVojBbHvrfJn8Dj47VknOXC4OxiciS70qs5OQ=="],
 
