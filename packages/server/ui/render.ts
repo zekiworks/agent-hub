@@ -36,7 +36,7 @@ import { PULSE_MS } from "./toast";
 import { noteAttention } from "./attention";
 import { inlinedFiles, markInlined, placeInlined } from "./inline";
 import { chainLoaded, loadChain, loadMessages, loadThreadStart } from "./loading";
-import { activeAt, displayed, foldsThread, knownSubThreads, markThreadRead, threadsOn, unreadIn, type Threads } from "./threads";
+import { activeAt, displayed, foldsThread, knownSubThreads, markThreadRead, openThread, threadsOn, type Threads, unreadIn } from "./threads";
 import { nameThreadHere, renameThread, showThreads, startSubThread } from "./threadlist";
 import { notSeenYet } from "./unread";
 import { startVoiceReply } from "./voice";
@@ -194,8 +194,7 @@ export function showEmpty(text: string): void {
   dom.loadEarlier.hidden = true;
   // No thread is shown: the "‹ Back to #room › title" bar of one opened before goes (Can #25053: from a thread to a new
   // DM, the bar stayed under the DM's name).
-  dom.threadCrumb.hidden = true;
-  dom.threadCrumb.replaceChildren();
+  clearCrumb();
   dom.messageEmpty.hidden = false;
   dom.messageEmpty.textContent = text;
 }
@@ -588,18 +587,25 @@ function setBackName(name: string): void {
 }
 
 /**
+ * No thread's bars, large or small, and a phone's ← leads nowhere a thread shown before did (Codex #46278: while the next
+ * one loaded, it still went there). A thread that still loads is left for its room (phones.ts).
+ */
+function clearCrumb(): void {
+  dom.threadCrumb.hidden = dom.barThread.hidden = true;
+  dom.threadCrumb.replaceChildren();
+  dom.barThread.replaceChildren();
+  delete dom.backBtn.dataset.above;
+  const conv = openThread() !== undefined && state.view.kind === "conversation" ? state.conversations.get(state.view.id) : undefined;
+  setBackName(conv ? `Back to ${conversationTitle(conv)}` : "Conversations");
+}
+
+/**
  * Above an open thread: "‹ Back to #room › its title" (Can #17615), else "thread of @x: …"; the room a click (or Enter)
  * away (Can #14203). Above a sub-thread (Ümit #23979): "‹ Back to <its thread's title> › its title", back to the thread.
  */
 function renderCrumb(conversationId: string, root: Message | undefined, threads: Threads | undefined, messages: readonly Message[]): void {
-  dom.threadCrumb.hidden = dom.barThread.hidden = !root;
-  // A phone's ← is the only way back there, and takes the same step (phones.ts; Ümit #46211).
-  delete dom.backBtn.dataset.above;
-  setBackName("Conversations");
-  if (!root) {
-    dom.barThread.replaceChildren();
-    return dom.threadCrumb.replaceChildren();
-  }
+  if (!root) return clearCrumb();
+  dom.threadCrumb.hidden = dom.barThread.hidden = false;
   const conv = state.conversations.get(conversationId);
   const parentSeq = threads?.parentOf.get(root.seq);
   const parent = parentSeq === undefined ? undefined : messages.find((m) => m.seq === parentSeq);
@@ -613,6 +619,7 @@ function renderCrumb(conversationId: string, root: Message | undefined, threads:
     back.addEventListener("click", () => (location.hash = hash));
     return back;
   };
+  // A phone's ← is the only way back there, and takes the same step (phones.ts; Ümit #46211).
   dom.backBtn.dataset.above = hash;
   setBackName(`Back to ${above}`);
   const back = goesBack(h("button", "thread-back", "‹ Back"));
