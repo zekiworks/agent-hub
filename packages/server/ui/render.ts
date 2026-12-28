@@ -205,6 +205,8 @@ export function drawEarlier(): boolean {
   const count = state.view.kind === "conversation" && drawnView === viewKey(state.view.id) && undrawn.get(drawnView);
   if (!count) return false;
   undrawn.set(drawnView!, Math.max(0, count - DRAWN_MORE));
+  // Asked for, so not after a glide only, which draws nothing new (antigravity-benchmark #47234).
+  stopSwipe(redraw, followOn);
   renderMessages();
   return true;
 }
@@ -216,6 +218,7 @@ export function drawBackTo(seq: number): void {
   const at = count ? displayed(state.caches.get(state.view.id)?.messages ?? []).shown.findIndex((m) => m.seq === seq) : -1;
   if (at < 0 || at >= count!) return;
   undrawn.set(drawnView, Math.max(0, at - 20));
+  stopSwipe(redraw, followOn);
   renderMessages();
 }
 
@@ -318,7 +321,15 @@ export function renderMessages(changed: "all" | "messages" = "all"): void {
   renderCrumb(view.id, inThread ? shown[0] : undefined, threads, cache.messages);
   const key = viewKey(view.id);
   if (inThread && !undrawn.has(key)) undrawn.set(key, shown.length > DRAWN * 1.5 ? shown.length - DRAWN : 0);
-  const skip = inThread ? undrawn.get(key)! : 0;
+  // Never past the newest ones: a long branch may have left the thread meanwhile.
+  let skip = inThread ? Math.min(undrawn.get(key)!, Math.max(0, shown.length - DRAWN)) : 0;
+  if (skip > 0 && drawnView === key) {
+    // One of those left out was moved or deleted: what is drawn stays drawn (Codex #47233).
+    const drawn = new Set([...dom.messageList.querySelectorAll<HTMLElement>(":scope > .msg[data-seq]")].map((row) => Number(row.dataset.seq)));
+    const first = shown.findIndex((m) => drawn.has(m.seq));
+    if (first >= 0) skip = Math.min(skip, first);
+  }
+  if (inThread) undrawn.set(key, skip);
   dom.loadEarlier.hidden = inThread ? skip === 0 : !cache.hasEarlier;
   // In a thread (not a sub-thread: one level), each message but its first can start a sub-thread (Ümit #23979), except
   // those a sub-thread already starts below.
