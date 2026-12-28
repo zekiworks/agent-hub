@@ -1289,8 +1289,10 @@ camera and is small beside or below the others', over nobody; with one other per
 picture's upper corner.
 
 - **Behind you** (the Background button beside the camera button, also while the camera is off, or Settings → **Behind you
-  in calls**, before and after a call too): your room as it is, blurred, or a plain dark background with a small
-  leaf in the corner, which hides the room completely. It is one choice, kept in this browser. The person is found
+  in calls**, before and after a call too): your room as it is, blurred, or hidden completely: by a plain dark
+  background with a small leaf in the corner, or by a cabin with a fireplace. It is one choice, kept in this browser. A photo
+  is loaded from the Hub when it is chosen, and your camera's first picture waits for it; where it does not come, the leaf
+  stands in for it. The person is found
   on your own device; nothing goes elsewhere for it. A small network of Google's MediaPipe (`person.bin`, 0.2 MB) starts at
   once. A finer one, Longpipe's (`person-fine.bin`, 7 MB, kept by the browser), takes over after a few seconds where the
   device's graphics chip is quick enough for it: it follows hair, where the first cuts a hard edge. The others get only pictures with the background in: should it fail, your camera goes

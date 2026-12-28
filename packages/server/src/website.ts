@@ -20,6 +20,8 @@ const UI_ASSETS: Record<string, { source: string; type: string }> = {
   "fine-worker.js": { source: "fine-worker.ts", type: "application/javascript; charset=utf-8" },
   // What reads an Excel file or a CSV as a table (Ümit #44209), loaded when one is opened.
   "sheet.js": { source: "sheet.ts", type: "application/javascript; charset=utf-8" },
+  // The photos behind people in calls (ui/wallpapers.ts).
+  "cabin.jpg": { source: "cabin.jpg", type: "image/jpeg" },
   "person.bin": { source: "person.bin", type: "application/octet-stream" },
   "person-fine.bin": { source: "person-fine.bin", type: "application/octet-stream" },
   "auth.html": { source: "auth.html", type: "text/html; charset=utf-8" },
@@ -108,7 +110,7 @@ export class Website {
     if (pathname === "/favicon.ico") return this.brand?.icon ? this.brandImage(this.brand.icon) : this.asset("logo-64.png", headers);
     if (pathname === "/brand/logo" || pathname === "/brand/icon") return this.brandImage(pathname === "/brand/logo" ? this.brand?.logo : this.brand?.icon);
     if (WORD_LISTS.has(pathname.slice(1))) return this.wordList(pathname.slice(1), headers);
-    if (/^\/[a-z0-9-]+\.(js|css|html|svg|png|bin)$/.test(pathname)) return this.asset(pathname.slice(1), headers);
+    if (/^\/[a-z0-9-]+\.(js|css|html|svg|png|jpg|bin)$/.test(pathname)) return this.asset(pathname.slice(1), headers);
     return undefined;
   }
 
