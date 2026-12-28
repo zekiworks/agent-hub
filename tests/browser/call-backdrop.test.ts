@@ -312,13 +312,19 @@ browserTest("the finer cut-out finds the person in wide and in upright pictures,
         [photo, upright] as const
       );
     await page.goto(`${hub.url}/auth`);
-    expect(await ask(false)).toMatch(/ms for a picture are too many/);
+    expect(await ask(false)).toMatch(/No graphics chip/);
+    const changes: [string, string][] = [["/SwiftShader|", "/"]];
     await page.route("**/fine-worker.js", async (route) => {
       const response = await route.fetch();
-      const body = await response.text();
-      expect(body.split("MOST_MS = 40").length).toBe(2);
-      await route.fulfill({ response, body: body.replace("MOST_MS = 40", "MOST_MS = 1e6") });
+      let body = await response.text();
+      for (const [from, to] of changes) {
+        expect(body.split(from).length).toBe(2);
+        body = body.replace(from, to);
+      }
+      await route.fulfill({ response, body });
     });
+    expect(await ask(false)).toMatch(/ms for a picture are too many/);
+    changes.push(["MOST_MS = 40", "MOST_MS = 1e6"]);
     expect(await ask(false)).toEqual([512, 320, 1, 0, 0]);
     expect(await ask(true)).toEqual([320, 512, 1, 0, 0]);
   } finally {

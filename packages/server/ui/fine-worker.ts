@@ -9,7 +9,12 @@ export type FineSaid = { width: number; height: number } | { person: Float32Arra
 
 declare const self: { onmessage: (event: MessageEvent<FineJob>) => void; postMessage(said: FineSaid, moved?: ArrayBuffer[]): void };
 
-/** Longer for a picture, and the plain network (person.ts) is the better one here: without a graphics chip it is 300 ms. */
+/**
+ * A graphics chip that the processor imitates, by its name: every browser without one has such a one, and says it is as good
+ * (failIfMajorPerformanceCaveat). Trying it alone took the pictures of a slow computer's camera seconds.
+ */
+const IMITATED = /SwiftShader|llvmpipe|softpipe|Basic Render/i;
+/** Longer for a picture, and the plain network (person.ts) is the better one here. */
 const MOST_MS = 40;
 const TRIES = 5;
 
@@ -35,6 +40,9 @@ async function start(upright: boolean): Promise<void> {
   const [width, height] = upright ? [kind.canvasRes.h, kind.canvasRes.w] : [kind.canvasRes.w, kind.canvasRes.h];
   // Before the 7 MB are loaded: without one they are for nothing.
   const chip = WebGLBackend.create({ canvas: new OffscreenCanvas(width, height), dtype: "f16" });
+  const { gl } = chip;
+  const name = String(gl.getParameter(gl.getExtension("WEBGL_debug_renderer_info")?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER));
+  if (IMITATED.test(name)) throw new Error(`No graphics chip: ${name}`);
   const res = await fetch("/person-fine.bin");
   if (!res.ok) throw new Error(`person-fine.bin: HTTP ${res.status}`);
   const { base, wrapper } = loadWeightsFromBinary(await res.arrayBuffer()) as unknown as { base: never; wrapper: never };
