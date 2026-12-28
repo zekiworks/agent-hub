@@ -81,8 +81,12 @@ browserTest("on a phone ← is the only way back in a thread; from a thread insi
   const { page, context, errors } = await openSite(hub, { human: "maya", phone: true, height: 750, hash: roomHash() });
   try {
     await page.evaluate(() => localStorage.setItem("agent-bus.threads", "1"));
-    // As from a notification (?direct), with something unread elsewhere (Codex #46242).
+    // As from a notification (?direct), with something unread elsewhere (Codex #46242): sent once the page is here, as a
+    // first visit counts what came before it as read.
+    await page.getByText(OTHER, { exact: true }).first().waitFor({ timeout: 10_000 });
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem("agent-bus.read.maya") ?? "{}")["*"] !== undefined, undefined, { timeout: 10_000 });
     await post(hub, "/api/messages", "bob", { from: "bob", to: "@maya", text: "Call me later" });
+    await page.locator("#back-badge").getByText("1", { exact: true }).waitFor({ timeout: 10_000 });
     await page.goto(new URL(`/?direct${roomHash()}/t/${inner}`, page.url()).href);
     await page.locator("#back-badge").waitFor({ timeout: 10_000 });
     expect(await page.locator("#back-badge").innerText()).toBe("1");
@@ -109,6 +113,44 @@ browserTest("on a phone ← is the only way back in a thread; from a thread insi
     await context.close();
   }
 }, 30_000);
+
+for (const bar of ["large", "small"]) {
+  browserTest(`on a phone, while a thread of another room loads, ← leads to that room and nothing of the thread before is left (${bar} bar; Codex #46278)`, async () => {
+    const say = async (body: Record<string, unknown>) => post(hub, "/api/messages", "maya", { from: "maya", ...body });
+    const first = await say({ to: `@@dinner-${bar}`, text: "Dinner room" });
+    const dinner = (first.conversation?.id ?? first.message.conversationId) as string;
+    const thread = (await say({ conversationId: dinner, text: "Who cooks?" })).message.seq as number;
+    await say({ replyToSeq: thread, text: "I will cook" });
+    const dinnerHash = `#/c/${encodeURIComponent(dinner)}`;
+    const { page, context, errors } = await openSite(hub, { human: "maya", phone: true, height: 750, hash: roomHash() });
+    const held = Promise.withResolvers<void>();
+    try {
+      await page.evaluate(([key, bar]) => (localStorage.setItem("agent-bus.threads", "1"), localStorage.setItem(key!, bar!)), ["agent-bus.bar", bar]);
+      await page.evaluate((h) => (location.hash = h), `${roomHash()}/t/${rootSeq}`);
+      await page.reload();
+      await page.getByText(REPLY, { exact: true }).first().waitFor({ timeout: 10_000 });
+      const label = () => back(page).getAttribute("aria-label");
+      expect(await label()).toBe("Back to @@lunch");
+      // The same page goes on to the other thread, which takes its time.
+      await page.route(`**/threads/${thread}/messages`, async (route) => (await held.promise, route.continue()));
+      await page.evaluate((h) => (location.hash = h), `${dinnerHash}/t/${thread}`);
+      await page.getByText("Loading the thread…").waitFor({ timeout: 10_000 });
+      expect(await label()).toBe(`Back to @@dinner-${bar}`);
+      for (const gone of ["#thread-crumb", "#bar-thread"]) expect(await page.locator(gone).isVisible()).toBe(false);
+      await back(page).tap();
+      await page.waitForFunction((h) => location.hash === h, dinnerHash, { timeout: 5_000 });
+      held.resolve();
+      await page.getByText("Dinner room", { exact: true }).first().waitFor({ timeout: 10_000 });
+      await page.waitForTimeout(300);
+      expect(await page.evaluate(() => location.hash)).toBe(dinnerHash);
+      expect(await label()).toBe("Conversations");
+      expect(errors).toEqual([]);
+    } finally {
+      held.resolve();
+      await context.close();
+    }
+  }, 30_000);
+}
 
 /**
  * The ← in the conversation's bar, by its id, the same in every revision: its tooltip is no part of the report, and a
