@@ -861,11 +861,20 @@ export class Hub {
 
   /** Delivers a new message to its connected recipients and shows it to the viewers; where it is (whereOf). */
   publishMessage(message: Message, conversation: Conversation, actor?: string): DeliveryWhere | undefined {
+    this.handToAgents(message, conversation);
+    return this.publishUnfinished(message, conversation, actor);
+  }
+
+  /** `message` to its connected recipients but `except`; one shown while it still grew (publishUnfinished) comes whole. */
+  handToAgents(message: Message, conversation: Conversation, except?: string): void {
     for (const { to, session } of message.receipts) {
-      const recipient = this.db.getParticipant(to);
-      if (!recipient) continue;
-      this.deliver(this.deliveryTargets(to, session), message, conversation, recipient);
+      const recipient = to === except ? null : this.db.getParticipant(to);
+      if (recipient) this.deliver(this.deliveryTargets(to, session), message, conversation, recipient);
     }
+  }
+
+  /** Shows a new message to the viewers while more may join it: a line of a call (call-text.ts). Its agents wait for handToAgents. */
+  publishUnfinished(message: Message, conversation: Conversation, actor?: string): DeliveryWhere | undefined {
     const where = this.whereOf(message, conversation);
     const followers = this.followersOf(message, conversation);
     this.showMessage(message, conversation, actor, where, followers);

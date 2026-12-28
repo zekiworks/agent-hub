@@ -789,7 +789,7 @@ test("the caller picks whom a room's call rings; the others are not rung and may
 }, 30_000);
 
 test("a listening agent gets one turn when everyone has paused, with all that was said; the others read it at their next turn; unticked, it gets none", async () => {
-  const { phones, room, got, id, close } = await listeners(["can", "umit"]);
+  const { phones, room, got, id, close } = await listeners(["can", "umit"], { calls: { pauseMs: 300, turnMs: 1500, momentMs: 60_000, joinMs: 1000 } });
   const [can, umit] = phones as [Phone, Phone];
   await can.callRoom(room, undefined, { ring: ["umit"], listen: [id.beta] });
   await until(() => umit.state.rings.length === 1, "her prompt");
@@ -807,10 +807,9 @@ test("a listening agent gets one turn when everyone has paused, with all that wa
   await until(() => got.beta!.some((d) => d.wake), "its turn");
   await Bun.sleep(400);
   const spoken = (agent: string) => got[agent]!.filter((d) => d.text.includes("🎙"));
-  // Both lines quietly, then the newest one again as a turn.
+  // What came before quietly, and the newest line once, as its turn (Can #46628).
   expect(spoken("beta")).toEqual([
     { text: "call> 🎙 can: The build is red.", wake: false },
-    { text: "call> 🎙 umit: Since when?", wake: false },
     { text: "call> 🎙 umit: Since when?", wake: true },
   ]);
   expect(spoken("gamma").map((d) => d.wake)).toEqual([false, false]);
@@ -834,6 +833,50 @@ test("a listening agent gets one turn when everyone has paused, with all that wa
   await Bun.sleep(1800);
   expect(spoken("beta").filter((d) => d.wake).length).toBe(2);
   close();
+}, 40_000);
+
+test("what one person goes on saying is one line, which the agents get once and whole; someone else, an answer or a deletion ends it (Can #46628)", async () => {
+  const { phones, room, got, id, agents, close } = await listeners(["can", "umit"], { calls: { joinMs: 1500, pauseMs: 60_000 } });
+  const [can, umit] = phones as [Phone, Phone];
+  const heard = () => got.beta!.map((d) => d.text).filter((t) => t.includes("🎙"));
+  const spoken = async () => (await written(room)).filter((l) => l.text.includes("🎙"));
+  const line = async (text: string) => {
+    for (const end = Date.now() + 6000; (await spoken()).at(-1)?.text !== text; await Bun.sleep(30)) if (Date.now() > end) throw new Error(JSON.stringify((await spoken()).map((l) => l.text)));
+  };
+  words.can = words.umit = "";
+  try {
+    await can.callRoom(room, undefined, { ring: ["umit"], listen: [id.gamma] });
+    await until(() => umit.state.rings.length === 1, "her prompt");
+    await umit.join();
+    muteAll(phones);
+    const opening = (await writes(room, 1))[0]!;
+    // Said once, at the top, and nothing there for agents only.
+    expect(opening.text).toBe("call> 📞 can started a call in this room. What is said is written down here by speech-to-text, so words can be wrong.");
+    await says(can, "The build is red.");
+    await line("call> 🎙 can: The build is red.");
+    await says(can, "Since this morning.");
+    await line("call> 🎙 can: The build is red. Since this morning.");
+    expect((await spoken()).length).toBe(1);
+    expect(heard()).toEqual([]);
+    await says(umit, "Who broke it?");
+    await line("call> 🎙 umit: Who broke it?");
+    expect(heard()).toEqual(["call> 🎙 can: The build is red. Since this morning."]);
+    // An answer in the thread stands between.
+    await agents.beta!.write({ replyToSeq: opening.seq }, "It was me.", { wake: [] });
+    await says(umit, "Thank you.");
+    await line("call> 🎙 umit: Thank you.");
+    const { seq } = (await spoken()).at(-1)!;
+    await post(hub, `/api/messages/${seq}/delete`, "umit", { from: "umit" });
+    await says(umit, "Can you fix it?");
+    await line("call> 🎙 umit: Can you fix it?");
+    // Nobody goes on: the agents get it all the same, and nothing of the deleted line.
+    await until(() => heard().at(-1) === "call> 🎙 umit: Can you fix it?", "the last line", 4000);
+    expect(heard()).toEqual(["call> 🎙 can: The build is red. Since this morning.", "call> 🎙 umit: Who broke it?", "call> 🎙 umit: Can you fix it?"]);
+    await says(umit, "Today, please.");
+    await line("call> 🎙 umit: Today, please.");
+  } finally {
+    close();
+  }
 }, 40_000);
 
 test("asked by name a listening agent has its turn though someone else talks on, and unasked it waits for the pause (Ümit #43497)", async () => {
@@ -901,7 +944,7 @@ test("each listening agent keeps its own question: another's, someone else's wor
 
     // Unticked and ticked again before its turn: what it was asked before is over.
     await says(can, "Beta, are you still there?");
-    await until(() => got.beta!.some((d) => d.text.includes("still there")), "its line");
+    for (const end = Date.now() + 1200; !(await written(room)).at(-1)!.text.includes("still there"); await Bun.sleep(20)) if (Date.now() > end) throw new Error("its line is not there");
     const call = can.state.call!.id;
     await post(hub, "/api/calls/listen", "can", { call, agents: [id.gamma] });
     await post(hub, "/api/calls/listen", "can", { call, agents: [id.beta, id.gamma] });

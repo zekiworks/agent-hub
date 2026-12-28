@@ -1,5 +1,6 @@
 // The main pane: header and messages (with quotes, receipts, attachments), and renderAll.
 import { addressedPeople, CALL_SYSTEM_SOURCE, chainParent, mentionedIds, RETIRED_AFTER_DAYS, senderLabel, type Conversation, type FileRef, type Message, type Quote, type ReceiptEvent } from "@agent-bus/protocol";
+import { callLine, isCallLine } from "./callline";
 import { renderFile } from "./attachments";
 import { drawCallHere, fitCall } from "./calls";
 import { BRAND } from "./brand";
@@ -718,6 +719,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   if (message.from === state.me) li.classList.add("msg-mine");
   else if (message.text && mentionsMe(message.text)) li.classList.add("msg-mentions-me");
   if (continued) li.classList.add("msg-continued");
+  if (isCallLine(message)) li.classList.add("msg-call");
   li.dataset.seq = String(message.seq);
   drawnFrom.set(li, { message, continued, previousSeq });
   if (state.replyTo?.conversationId === message.conversationId && state.replyTo.seq === message.seq) li.classList.add("msg-replying");
@@ -941,7 +943,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   // says which part (codex-ui #14204).
   // On a bug's page every comment answers the bug: that quote says nothing. Nor does, in a call's thread, over every
   // sentence, that the call was started (Ümit #42912).
-  const callBegan = state.thread !== undefined && message.quote?.seq === state.thread && message.quote.text.startsWith(`${CALL_SYSTEM_SOURCE}> 📞`);
+  const callBegan = isCallLine(message) || (state.thread !== undefined && message.quote?.seq === state.thread && message.quote.text.startsWith(`${CALL_SYSTEM_SOURCE}> 📞`));
   if (message.quote && !callBegan && (message.quote.part || (message.quote.seq !== previousSeq && message.quote.seq !== page?.seq))) li.append(renderQuote(message.quote));
   const misplaced = deleted ? undefined : misplacedRow(message, canMove, threads);
   if (misplaced) li.append(misplaced);
@@ -955,7 +957,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     const box = editBox(message, page?.redraw);
     if (box) li.append(box);
     else if (message.text) {
-      const text = renderText(message);
+      const text = isCallLine(message) ? renderCallLine(message, previousSeq) : renderText(message);
       li.append(text);
       // The first page link's card (Can #33015), then a still card for each linked video file (Codex #34585).
       if (state.me) li.append(...linkPreviewsFor(text));
@@ -1617,6 +1619,16 @@ function copier(name: IconName, title: string, text: (button: HTMLElement) => st
     }, 1500);
   });
   return button;
+}
+
+function renderCallLine(message: Message, previousSeq: number | undefined): HTMLDivElement {
+  const previous = previousSeq === undefined ? undefined : state.caches.get(message.conversationId)?.messages.findLast((m) => m.seq === previousSeq);
+  const { who, spoken, text } = callLine(message, previous, state.thread === (message.threadId ?? message.seq));
+  const body = renderText({ ...message, text });
+  body.classList.toggle("call-spoken", spoken);
+  body.title = fullFormat.format(message.createdAt);
+  if (who !== undefined) (body.firstElementChild ?? body).prepend(h("strong", "call-speaker", participantDisplayName(who)), " ");
+  return body;
 }
 
 function renderText(message: Message, fold = true): HTMLDivElement {

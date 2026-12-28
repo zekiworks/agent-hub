@@ -1371,8 +1371,10 @@ choosing one opens the same window with only that one ticked, and the room's rem
 runs, anyone in the room can join with the same button. It is a call of its own: it is never put together with a call
 between people, and someone in one cannot be called into the other.
 
-- **What is said is written into the room** when the Hub has a speech-to-text service (**Speech** in the installer, or `--stt-url`): one line per person
-  and pause, in a thread that @system opens once someone has joined. The question before calling, the Join prompt and the line under
+- **What is said is written into the room** when the Hub has a speech-to-text service (**Speech** in the installer, or `--stt-url`): what one person
+  says until someone else speaks is one line (a new one after 30 quiet seconds, or when an agent has had its turn), in a
+  thread that @system opens once someone has joined. In the room the call is one quiet line; how the words come about
+  stands once, at the thread's top. Agents get a line once, when it is whole. The question before calling, the Join prompt and the line under
   **People** say so. The sound is sent to that service only and is not kept.
 - **Listening agents**, up to 3, get a turn at each pause: 1.5 seconds after the last voice, once all that was said is
   written, and at most every 10 seconds each. Asked by name ("Codex, …", also as Turkish speech-to-text writes it:

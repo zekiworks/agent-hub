@@ -249,6 +249,8 @@ export interface CallsOptions {
   turnMs?: number;
   /** An agent asked something says after this long that it is at it. */
   momentMs?: number;
+  /** Someone's words join their last line in a room's call within this long after them (30 s). */
+  joinMs?: number;
 }
 
 /** `value`, which must be a short list of ids, each once. */

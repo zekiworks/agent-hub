@@ -3771,6 +3771,40 @@ button:disabled {
   display: none;
 }
 
+/* A call's lines, light and close together (Can #46628): what was said, and quieter still what the call did. */
+.msg-call {
+  padding-block: 0;
+}
+
+.msg-call .msg-head {
+  display: none;
+}
+
+.msg-call .msg-text {
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.msg-call .msg-text:not(.call-spoken) {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.msg-call .msg-text:has(> * > .call-speaker, > .call-speaker) {
+  margin-top: 6px;
+}
+
+.msg-call > .thread-bar:not(.thread-bar-new) {
+  margin-top: 2px;
+  border-color: var(--border);
+  background: transparent;
+  font-size: 13px;
+}
+
+.call-speaker {
+  font-weight: 600;
+}
+
 .msg-human {
   border-left-color: var(--human);
 }
