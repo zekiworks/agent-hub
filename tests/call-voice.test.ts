@@ -82,7 +82,7 @@ test("a server's WAV comes out at the call's rate, also when it did not know its
   expect(() => samplesOf(new TextEncoder().encode("<html>not sound at all</html>").buffer as ArrayBuffer)).toThrow();
 });
 
-test("answers are read one after another once nobody speaks; one gives way to a person and is not begun again; a failed one is skipped", async () => {
+test("answers are read one after another once nobody speaks; one gives way to a person; a failed one is skipped", async () => {
   const said: (string | undefined)[] = [];
   const voice: CallVoice = new CallVoice(async (text) => (text.includes("broken") ? Promise.reject(new Error("no voice")) : toneWav(1)), () => void said.push(voice.speaking));
   const out = new Float32Array(CALL_FRAME);
@@ -97,8 +97,51 @@ test("answers are read one after another once nobody speaks; one gives way to a 
   expect(voice.read(out, false)).toBe(true);
   voice.giveWay();
   expect(voice.read(out, false)).toBe(false);
+  // Not even its first sentence was heard: it begins once more, but not before everyone has paused.
+  expect(voice.read(out, true, false)).toBe(true);
+  expect(voice.speaking).toBe("jack");
+  while (voice.speaking) voice.read(out, true, false);
+  expect(voice.read(out, true, false)).toBe(false);
+  expect(voice.read(out, true)).toBe(true);
+  expect(voice.speaking).toBe("codex");
+  voice.giveWay();
+  expect(readAll(voice)).toBe(0);
+  expect(said).toEqual(["codex", undefined, "jack", undefined, "codex", undefined]);
+});
+
+test("one that gave way after its first sentence, or whose agent has written anew, does not begin again (call #47721)", async () => {
+  const said: string[] = [];
+  const voice: CallVoice = new CallVoice(async (text) => (said.push(text), toneWav(1)), () => {});
+  const out = new Float32Array(CALL_FRAME);
+  voice.answer("codex", undefined, "The build is green and it is live. The version is one point four now.");
+  await Bun.sleep(20);
+  for (let i = 0; i < 60; i++) voice.read(out, true);
+  voice.giveWay();
+  expect(readAll(voice)).toBe(0);
+  voice.answer("codex", undefined, "The build is green.");
+  await Bun.sleep(20);
+  voice.read(out, true);
+  voice.giveWay();
+  // Once: only the newer one.
+  voice.answer("codex", undefined, "No, it is red.");
+  await Bun.sleep(20);
   expect(Math.abs(readAll(voice) - 50)).toBeLessThan(3);
-  expect(said).toEqual(["codex", undefined, "jack", undefined]);
+  // The newer one was there before it gave way (Codex #47840).
+  const both = new CallVoice(async () => toneWav(1), () => {});
+  both.answer("codex", undefined, "The build is green.");
+  await Bun.sleep(20);
+  both.read(out, true);
+  both.answer("codex", undefined, "Correction: it is red.");
+  await Bun.sleep(20);
+  both.giveWay();
+  expect(Math.abs(readAll(both) - 50)).toBeLessThan(3);
+  // One long sentence of which 3.2 s were heard (antigravity-benchmark #47839).
+  const long = new CallVoice(async () => toneWav(5), () => {});
+  long.answer("codex", undefined, "The build is green and it is live since this morning, on both Hubs.");
+  await Bun.sleep(20);
+  for (let i = 0; i < 160; i++) long.read(out, true);
+  long.giveWay();
+  expect(readAll(long)).toBe(0);
 });
 
 test("only an unbroken phrase of what was played may be an answer's echo; anything else is a person's", async () => {
@@ -120,6 +163,19 @@ test("only an unbroken phrase of what was played may be an answer's echo; anythi
   expect(await heard("Ready to go.", "Go go go")).toBeUndefined();
   expect(await heard("The version new is now live.", "now the new version")).toBeUndefined();
   expect(await heard("Yes, do it.", "do it")).toBeUndefined();
+  // Short forms are written in full, or the other way round; what one of them denies stays denied.
+  expect(await heard("One moment, I'm checking.", "One moment, I am checking.")).toBe("codex");
+  expect(await heard("It is live and we cannot stop it.", "it’s live and we can't stop it")).toBe("codex");
+  // Two words, though three in full.
+  expect(await heard("It is live.", "It's live.")).toBeUndefined();
+  expect(await heard("It is live.", "It's live ’")).toBeUndefined();
+  // Codex #47840.
+  expect(await heard("Zeki, I won't.", "Zeki, I will.")).toBeUndefined();
+  expect(await heard("Zeki, I am not ready.", "Zeki, I am.")).toBeUndefined();
+  expect(await heard("Zeki, I am not ready.", "Zeki, I am.", 0.4)).toBeUndefined();
+  expect(await heard("Dış kaplama hazır.", "Diş kaplama hazır.")).toBeUndefined();
+  expect(await heard("Zeki, I am never sure.", "Zeki, I'm sure.")).toBeUndefined();
+  expect(await heard("We don't deploy it now.", "we do deploy it now")).toBeUndefined();
   // Never played, as someone spoke first; or long after it.
   expect(await heard("I looked at the log. Shall I restart the server now?", "restart the server now", 0.02)).toBeUndefined();
   expect(await heard("The login test fails since eleven.", "the login test fails", 1, 5000)).toBeUndefined();

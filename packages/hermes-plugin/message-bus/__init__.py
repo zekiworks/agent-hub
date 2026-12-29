@@ -600,6 +600,12 @@ def reply_footer(frame: dict) -> str:
     message = frame["message"]
     target = f"{TOOL_NAME} reply, message_id {message['seq']} → {frame['replyTo']}"
     wake = message.get("wake")
+    # Someone is on the line and waits (isSpokenLine in packages/protocol/src/system.ts).
+    if frame.get("wake") and message.get("systemSource") == "call" and message["text"].startswith("call> 🎙 "):
+        return ("(This was just said in a live call you are in, and people wait in silence for your answer. Answer now, before any other work: "
+                "one or two sentences, from what you know; they hear it read aloud, unless they turned that off. If you would have to look "
+                "something up, say so first, then look and answer again. "
+                f"If nothing is asked of you, end your turn without writing. {target}.)")
     # @resources is the bus's own notice sender: it never acts on a message; the agent that handed it over already passed.
     not_woken = ([r["to"] for r in message.get("receipts", [])
                   if r["to"] not in wake and r["to"] != "resources" and r["to"] != frame.get("handedBy")]

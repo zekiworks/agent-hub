@@ -165,6 +165,9 @@ function wav(sound: Int16Array): ArrayBuffer {
   return out;
 }
 
+/** Someone who sent an echo stops no answer for so long. Not for the whole call: it may have been their own words (Codex #47840). */
+const ECHOES_MS = 60_000;
+
 /** Pieces waiting for their words, at most: more, and the service is not keeping up. */
 const WAITING = 12;
 const WORDS_MS = 60_000;
@@ -174,6 +177,8 @@ const WORDS_LEAST_MS = 12_000;
 /** Writes one call into its room. */
 export class CallText {
   private readonly said = new Map<string, Utterances>();
+  /** Whose microphone sent an agent's answer back, from a loudspeaker, and when last. */
+  private readonly echoed = new Map<string, number>();
   private queue: Promise<void> = Promise.resolve();
   private waiting = 0;
   /** The thread's first message. */
@@ -274,8 +279,13 @@ export class CallText {
   get speaking(): boolean {
     return [...this.said.values()].some((s) => s.speaking);
   }
+  /** Someone means to say something; not one whose microphone sent an agent's answer back lately, who would stop each of them. */
   get speaks(): boolean {
-    return [...this.said.values()].some((s) => s.speaks);
+    return [...this.said].some(([person, s]) => s.speaks && Date.now() - (this.echoed.get(person) ?? 0) > ECHOES_MS);
+  }
+  /** Everyone has paused, and what they said is written. */
+  get paused(): boolean {
+    return this.waiting === 0 && !this.speaking && Date.now() - this.spokenAt >= (this.waits.pauseMs ?? TURN_PAUSE_MS);
   }
 
   /** Everyone has paused and what they said is written: the listening agents' turn, for the newest line. */
@@ -307,7 +317,7 @@ export class CallText {
         this.named.delete(agent);
       }
     }
-    const paused = this.waiting === 0 && !this.speaking && now - this.spokenAt >= (this.waits.pauseMs ?? TURN_PAUSE_MS);
+    const { paused } = this;
     if (!paused && this.named.size === 0) return;
     for (const [agent, had] of this.listening) {
       const asked = this.named.get(agent);
@@ -399,6 +409,7 @@ export class CallText {
   private line(person: string, words: string, began: number, echo: string | undefined): void {
     const conversation = this.ctx.db.getConversation(this.room);
     if (!conversation) return;
+    if (echo !== undefined) this.echoed.set(person, Date.now());
     if (echo !== undefined) return void this.say(`${spokenLine(person)}${words} (may be the echo of ${echo}'s answer)`);
     const agents = recipientsFor(this.ctx, conversation, SYSTEM_AGENT_ID);
     // Only the room's own agents: a person in the call hears their name.

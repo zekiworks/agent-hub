@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "packages" / "stt"))
-from silence import no_speech, unloop  # noqa: E402
+from silence import no_speech, unloop, unstutter  # noqa: E402
 
 
 class UnloopTests(unittest.TestCase):
@@ -18,6 +18,20 @@ class UnloopTests(unittest.TestCase):
     def test_said_twice_stays(self):
         self.assertEqual(unloop("Yes, yes, I agree."), "Yes, yes, I agree.")
         self.assertEqual(unloop("Ship it, ship it."), "Ship it, ship it.")
+
+
+class UnstutterTests(unittest.TestCase):
+    def test_what_loops_within_a_word_is_there_once(self):
+        # Call #47721.
+        self.assertEqual(unstutter("Deja, son, tj.h.h.h.h.h.h.h.h.h Good stuff."), "Deja, son, tj.h.h Good stuff.")
+        self.assertEqual(unstutter("To be an-an-an-an-an-an-an-"), "To be an-")
+        self.assertEqual(unstutter("VFNM-vFNM-vFNM-vFNM-vFNM-v"), "VFNM-v")
+        self.assertEqual(unstutter("Do n-n-n-n-n-not deploy it."), "Do n-not deploy it.")
+        self.assertEqual(unstutter("Please s-s-s-s-s-stop!"), "Please s-stop!")
+
+    def test_what_people_say_stays(self):
+        for said in ("Ha-ha-ha, no-no-no!", "hahahahahaha", "U.S.A. and a.k.a. e.g. this", "version 1.1.1.1.1.1", "www.a-b-c.com", "Hmmmmmmm, evet evet evet"):
+            self.assertEqual(unstutter(said), said)
 
 
 class NoSpeechTests(unittest.TestCase):

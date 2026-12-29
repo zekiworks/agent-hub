@@ -58,3 +58,13 @@ def unloop(text: str) -> str:
         out.extend([parts[j]] if j - i >= 2 else parts[i : j + 1])
         i = j + 1
     return " ".join(out)
+
+
+# "h.h.h.h.h.h.h.h", "an-an-an-an-an-an", "VFNM-vFNM-vFNM-vFNM": one piece with a mark in it, over and over in one word.
+_STUTTER = re.compile(r"([^\W\d_]{1,8}[.\-,'’])\1{4,}", re.IGNORECASE)
+
+
+def unstutter(text: str) -> str:
+    """The text with what Whisper loops within a word there once (call #47721): "n-n-n-n-n-not" stays "n-not", as it may
+    have been said so, and "not" is what counts (Codex #47840)."""
+    return _STUTTER.sub(r"\1", text)

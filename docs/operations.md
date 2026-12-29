@@ -1396,7 +1396,9 @@ between people, and someone in one cannot be called into the other.
   Here and wherever a message is read aloud, numbers are spoken as words, as the voice reads digits wrong (628 is
   "six hundred twenty-eight", 1991 "nineteen ninety-one"); #44256, phone numbers and other long ones digit by digit. Names and
   codes with letters (H264), and numbers in a sentence of another language, stay as written. A long answer is
-  cut at a sentence after about 20 seconds. It stops when someone starts to speak and is not begun again; 🔊 shows whose
+  cut at a sentence after about 20 seconds. It stops when someone starts to speak. Stopped in its first 3 seconds, it begins
+  once more when everyone has paused; stopped later, the rest is left to the thread. Someone whose loudspeaker sent an
+  answer back into the call stops none by speaking for a minute after that. 🔊 shows whose
   it is. Untick **Read their answers aloud** to have them written only. Words
   that may be such an answer coming back from a loudspeaker are written all the same, marked "may be the echo of …", and
   wake nobody.

@@ -1126,16 +1126,22 @@ test("a listening agent's answer in the call's thread is read aloud to everyone 
     await says(can, "Done, it is live.");
     const lines = await writes(room, (await written(room)).length + 1);
     expect(lines.at(-1)!.text).toBe(`call> 🎙 can: Done, it is live. (may be the echo of ${id.beta}'s answer)`);
+    // It gave way to them; as not even its first sentence was heard, it begins once more when all is quiet (call #47721).
     await until(() => can.state.call?.speaking === undefined, "its giving way");
-    await Bun.sleep(1800);
+    await until(() => can.state.call?.speaking === id.beta, "it once more");
+    await until(() => can.state.call?.speaking === undefined, "its end");
+    expect(asked.length).toBe(1);
     expect(got.beta!.filter((d) => d.wake)).toEqual([]);
 
-    // One who starts to speak stops it.
+    // Can's loudspeaker is known now, and stops nothing any more; anyone else who starts to speak does.
     await agents.beta!.write({ replyToSeq: opening }, "Something longer.", { wake: [] });
     await until(() => can.state.call?.speaking === id.beta, "the second answer");
     can.send({ type: "muted", muted: false });
+    await Bun.sleep(1200);
+    expect(can.state.call?.speaking).toBe(id.beta);
+    umit.send({ type: "muted", muted: false });
     await until(() => can.state.call?.speaking === undefined, "it giving way");
-    expect(await umit.hears()).toEqual(["can"]);
+    expect(await can.hears()).toEqual(["umit"]);
     muteAll(phones);
 
     // An agent that does not listen is not read, nor an answer elsewhere in the room, nor any once that is turned off.
