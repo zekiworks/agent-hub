@@ -1280,7 +1280,9 @@ where the website does. The browser gives the microphone only to an `https` addr
 - **Broken sound:** when someone leaves a call in which sound was lost, the Hub's log says what it saw (`[call] @umit, 62.0
   s in the call: their sound stopped coming 3×, 1.8 s at the longest`): that person's connection, or the Hub's own delay.
 - During a call, voice messages and dictation are off on that page. A phone that locks, or shows another app, may cut off
-  the microphone; the page keeps the screen on where the browser allows it.
+  the microphone; the page keeps the screen on where the browser allows it. An iPhone always does so to a web page opened from
+  the Home Screen while another app is in front, and by WebKit's bug reports (226620) not to one open in Safari. Back on the
+  page, the microphone is opened again by itself if the device has not given it back after a second.
 
 ### Cameras
 
