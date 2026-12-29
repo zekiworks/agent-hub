@@ -79,6 +79,8 @@
 </head>
 <body>
   <div id="app" class="app">
+    <!-- The call I am in, while its own room is not in view (callrow.ts; Can #47837). -->
+    <div id="call-away" class="call-away" role="region" aria-label="Your call" hidden></div>
     <header class="topbar">
       <div class="sidebar-topbar">
         <button id="sidebar-btn" type="button" class="topbar-btn sidebar-btn" title="Hide navigation" aria-label="Hide navigation" aria-pressed="false"><span data-icon="panel-left-close"></span></button>

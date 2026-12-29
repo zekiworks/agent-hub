@@ -46,7 +46,7 @@ export const dom = {
   convCall: el<HTMLSpanElement>("conv-call"),
   convCallBtn: el<HTMLButtonElement>("conv-call-btn"),
   convCallWho: el<HTMLButtonElement>("conv-call-who"),
-  callPlace: el<HTMLDivElement>("call-place"),
+  callAway: el<HTMLDivElement>("call-away"),
   callFeed: el<HTMLElement>("call-feed"),
   callStrip: el<HTMLDivElement>("call-strip"),
   callGrip: el<HTMLDivElement>("call-grip"),

@@ -1248,16 +1248,17 @@ where the website does. The browser gives the microphone only to an `https` addr
   while they look at Agent Hub on another. Unanswered, or given up by the caller, it leaves `call> 📞 @umit missed a call from @can` in the two
   people's direct messages. Someone set to **Quiet** (Settings → Who may notify me) rings without a sound or notification.
 - **One device:** the sound is on the page where the person called or answered. **Move here** on another page takes it over.
-- **The feed:** on the page that has the sound, the call is at the top of the main pane like a video post, over the messages
-  of whatever is open: "Call in #room", with a waveform of what is said (your own
-  voice in green), the last words written down, and the call's buttons. It is smaller while another conversation than the call's room is open, where its name leads back to the
-  room. On a phone's list of conversations, **Show** in the call's line opens it.
+- **The feed:** on the page that has the sound, the call is at the top of its room's (or of the two people's) main pane like a
+  video post, over the messages: "Call in #room", with a waveform of what is said (your own
+  voice in green), the last words written down, and the call's buttons. In every other conversation, on a phone's list of conversations
+  and behind its Workspace, one thin light yellow row at the very top of the page stands for it: "In a call: #room" or "In a call
+  with @name" and its time. A click on it leads back to the call. Beside it are the microphone, **Hang up**, and the camera or
+  screen while one is on. **Call** and **Join** of other rooms are grey meanwhile.
 - **The line under it** shares the height between the call and the chat: drag its grip, by mouse or finger, or press ↑, ↓,
   Home or End on it; a double click gives the usual height back. **⌃** opens the chat fully: the call is then one row with
   small pictures of the people in it and of the agents listening, its room, the time and the buttons. **⌄** closes the chat,
   and the call has all the height over the message box; messages that come meanwhile stay unread until the newest is in sight. From either end the other
-  arrow first goes back to the line's last place. The browser keeps that place, for the call's own room and for other rooms
-  apart. While you type on a phone the call is one row, and so it is while the Workspace is open under the chat in a window too
+  arrow first goes back to the line's last place. The browser keeps that place. While you type on a phone the call is one row, and so it is while the Workspace is open under the chat in a window too
   low for both. The messages alone keep a third of the chat's height, however far the line is dragged; only ⌄ closes the chat.
   In a low window, on a phone and while a long text is written, they give way for a call of 240 px, down to three lines. Only
   where that leaves the call less than 200 px (a window under about 620 px high) it is its row. With cameras on and little

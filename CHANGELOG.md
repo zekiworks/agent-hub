@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **During a call, other rooms are free of it.** There a thin light row at the very top says "In a call: #room" and how long it
+  has run; a click leads back to the call. The microphone and Hang up are in it too, and your camera goes on.
 - **The New thread window is clearer.** An error about a sub-thread stayed in red after you had chosen "A new thread" again.
   Now it goes with your choice, and it says what to do: pick a thread from the list.
 - **In a call, listening agents are heard again.** An answer read aloud stopped for good at any sound, even at its own echo from

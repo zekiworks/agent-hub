@@ -1,6 +1,7 @@
 // The call whose sound this page carries, in the main pane like a video post (Can #41257): "Call in #room", with
 // the cameras in a grid while one is on; under it a waveform of what is said, the last words written down, and the call's
-// buttons. It stands over the messages of whatever is open there, for the whole call.
+// buttons. It stands over the messages of its own room only: elsewhere the call is a thin row at the top of the page (Can
+// #43609, #47837; callrow.ts).
 //
 // A line with a grip under it shares the height between the call and the chat (Ümit #43605), in three sizes: "row", the
 // chat fully open and the call one row of small pictures, name, time and buttons; "split", the line where it was left;
@@ -18,8 +19,6 @@ const BAR_PX = 4;
 export interface FeedParts {
   /** The name of the call's room; without, a call between people. */
   room?: string;
-  /** Opens the conversation the call belongs to, while another one is open (Ümit #43666). */
-  open?: () => void;
   /** The call in words, and its time. */
   line: HTMLElement[];
   /** Everyone in it, by the number the Hub knows this coming in of theirs by, and the agents listening. */
@@ -33,20 +32,17 @@ export interface FeedParts {
   /** What everyone else says, as this page plays it, and what its own microphone hears. */
   heard: AnalyserNode | undefined;
   said: AnalyserNode | undefined;
-  /** The conversation in the main pane is another one than the call's room: the feed is smaller there. */
+  /** The conversation in the main pane is another one than the call's: nothing of the feed shows there. */
   elsewhere: boolean;
 }
 
 const body = h("div", "call-feed-body");
-const title = h("button", "call-feed-title");
-title.type = "button";
-title.addEventListener("click", () => open?.());
-let open: (() => void) | undefined;
+const title = h("span", "call-feed-title");
 const line = h("div", "call-line");
 const head = h("div", "call-feed-head");
 head.append(title, line);
 const player = h("div", "call-player");
-/** Whoever has no camera on, and the agents: beside the pictures in the call's row, and along in another room. */
+/** Whoever has no camera on, and the agents: beside the pictures in the call's row. */
 const faces = h("div", "call-faces");
 const tiles = h("div", "call-tiles");
 tiles.append(player, faces);
@@ -75,10 +71,9 @@ let ticking: ReturnType<typeof setInterval> | undefined;
 /** The feed as the call is now; without `parts` this page carries none. */
 export function drawFeed(parts: FeedParts | undefined): void {
   const { callFeed: feed } = dom;
-  feed.hidden = !parts;
+  feed.hidden = !parts || parts.elsewhere;
   heard = parts?.heard;
   said = parts?.said;
-  open = parts?.open;
   if (!parts) {
     setFull(false);
     clearInterval(ticking);
@@ -92,13 +87,8 @@ export function drawFeed(parts: FeedParts | undefined): void {
     return;
   }
   video = parts.pictures.childElementCount > 0;
-  if (!video) setFull(false);
-  where = parts.elsewhere ? "elsewhere" : "room";
-  feed.classList.toggle("elsewhere", parts.elsewhere && !alongHere());
+  if (!video || parts.elsewhere) setFull(false);
   title.replaceChildren(...(parts.room === undefined ? ["Call"] : [h("span", "call-feed-in", "Call in "), parts.room]));
-  title.disabled = !open;
-  if (open) title.setAttribute("aria-label", `Back to the call${parts.room === undefined ? "" : ` in ${parts.room}`}`);
-  else title.removeAttribute("aria-label");
   line.replaceChildren(...parts.line);
   // Whole here, where the line has no room for all of it.
   head.title = [title, ...parts.line].map((part) => part.textContent).filter(Boolean).join(" · ");
@@ -206,44 +196,22 @@ function fitFaces(): void {
 
 // ---- Its share of the height ----
 
-/**
- * How the call looks in another room than its own is still open (#43609, #43672, #43717). Off: as in its own, but smaller.
- * On: it starts as its row, which there is its name and time beside the buttons, and under them everyone in it as small
- * pictures with their names; the line pulled down makes it the same large view as in its own room.
- */
-const ALONG_IN_OTHER_ROOMS: boolean = false;
-const alongHere = (): boolean => ALONG_IN_OTHER_ROOMS && where === "elsewhere";
-
 type Size = "row" | "split" | "tall";
-type Where = "room" | "elsewhere";
 /** `share`: the line's last place between the two ends, of the pane's height; undefined until it is dragged. */
 interface Place {
   size: Size;
   share: number | undefined;
 }
 
-/**
- * Where the call is drawn, in its own room and while another conversation is open: the one place that decides it. Should
- * nothing of it stand over another room's messages (Can #43609), `elsewhere` names another box here; and without a `line`
- * the call is its row there.
- */
-const PLACES: Record<Where, { box: HTMLElement; line: boolean }> = {
-  room: { box: dom.callPlace, line: true },
-  elsewhere: { box: dom.callPlace, line: true },
-};
-
 /** As it is until someone moves the line: as high as the call needs (styles.css). */
-const usual = (at: Where): Place => ({ size: ALONG_IN_OTHER_ROOMS && at === "elsewhere" ? "row" : "split", share: undefined });
-/** Each has its own, so that being in another room never moves the line in the call's room (Codex #43636). */
-const keyOf = (at: Where): string => `agent-bus.callHeight.${at}`;
-const read = (at: Where): Place => ({ ...usual(at), ...(JSON.parse(localStorage.getItem(keyOf(at)) ?? "{}") as Partial<Place>) });
-const kept: Record<Where, Place> = { room: read("room"), elsewhere: read("elsewhere") };
-let where: Where = "room";
+const USUAL: Place = { size: "split", share: undefined };
+const KEY = "agent-bus.callHeight.room";
+let kept: Place = { ...USUAL, ...(JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Place>) };
 /** A camera or screen is on. Without, there is little to size: between the two ends the call is as high as it needs. */
 let video = false;
 
 /** Lower than this the pictures are too small to make out, or there is no room for the waveform: the row. */
-const LEAST_PX = { video: 200, sound: 120, along: 150 };
+const LEAST_PX = { video: 200, sound: 120 };
 /** With a camera on, this much shows the pictures well over the buttons: for it the messages give way (mostOfCall). */
 const GOOD_PX = 240;
 const STEP_PX = 24;
@@ -254,14 +222,12 @@ let sizeNow: Size = "split";
 /** Draws the call as it is kept, or for a frame of a drag at `dragged`: then it only writes. */
 export function fitCall(dragged?: Place): void {
   const { callFeed: feed, callStrip: strip, callGrip: grip, chat } = dom;
-  const { box, line: withLine } = PLACES[where];
-  if (feed.parentElement !== box) box.append(feed, strip);
   // While one writes on a phone, the keyboard and the chat have the height, and in a low window the Workspace; after it all
   // is as it was.
   const low = squeezed || document.documentElement.classList.contains("keyboard-up");
-  strip.hidden = feed.hidden || low || !withLine;
-  const place = dragged ?? kept[where];
-  let size = low || !withLine ? "row" : place.size;
+  strip.hidden = feed.hidden || low;
+  const place = dragged ?? kept;
+  let size = low ? "row" : place.size;
   let { share } = place;
   if (!dragged && size === "split" && !feed.hidden && !isFull()) {
     const most = mostOfCall();
@@ -272,9 +238,7 @@ export function fitCall(dragged?: Place): void {
   }
   const sized = size === "tall" || (size === "split" && share !== undefined);
   sizeNow = size;
-  const along = size === "row" && alongHere() && withLine && !low;
-  feed.classList.toggle("as-row", size === "row" && !along && !isFull());
-  feed.classList.toggle("along", along && !isFull());
+  feed.classList.toggle("as-row", size === "row" && !isFull());
   feed.classList.toggle("sized", sized && !isFull());
   // By the reader's hand, not only because the messages keep their third.
   feed.classList.toggle("asked", sized && (size === "tall" || place.share !== undefined));
@@ -297,21 +261,19 @@ let wanted = 0;
  */
 function shareFor(most: number): number | undefined {
   const { callFeed: feed, chat, messageScroll: scroll } = dom;
-  const { share } = kept[where];
+  const { share } = kept;
   // Left in a higher window, say a phone since turned, it still shows the pictures (Codex #44493).
   if (video && share !== undefined) return Math.min(Math.max(share, leastPx() / chat.clientHeight), most / chat.clientHeight);
   const at = scroll.scrollTop;
-  feed.classList.remove("as-row", "along", "sized");
+  feed.classList.remove("as-row", "sized");
   lay();
   wanted = feed.offsetHeight;
   // The messages were higher for a moment, which moves those near their end.
   if (scroll.scrollTop !== at) requestAnimationFrame(followOn);
-  // Smaller in another room than in its own.
-  const limit = where === "elsewhere" ? Math.max(Math.min(most, leastPx()), most * 0.8) : most;
-  return wanted > limit ? limit / chat.clientHeight : undefined;
+  return wanted > most ? most / chat.clientHeight : undefined;
 }
 
-const leastPx = (): number => LEAST_PX[video ? "video" : alongHere() ? "along" : "sound"];
+const leastPx = (): number => LEAST_PX[video ? "video" : "sound"];
 
 /**
  * The highest the call may be with the chat open: the messages keep a third of it (Ümit #44248), but in a low window or on
@@ -328,8 +290,8 @@ function mostOfCall(): number {
 export const besides = (): number => dom.composer.offsetHeight + dom.threadCrumb.offsetHeight + dom.workingLine.offsetHeight;
 
 function keep(place: Place): void {
-  kept[where] = place;
-  localStorage.setItem(keyOf(where), JSON.stringify(place));
+  kept = place;
+  localStorage.setItem(KEY, JSON.stringify(place));
   fitCall();
   for (const listener of placed) listener(true);
 }
@@ -350,7 +312,7 @@ export function chatNeeds(): number {
   const { callFeed: feed, callStrip: strip } = dom;
   if (feed.hidden || isFull()) return besides() + MESSAGES_PX;
   const beside = strip.offsetHeight + besides();
-  const { share } = kept[where];
+  const { share } = kept;
   if (!feed.classList.contains("sized")) return feed.offsetHeight + beside + MESSAGES_PX;
   if (sizeNow === "tall") return LEAST_PX.video + beside;
   if (!video || share === undefined) return wanted + beside + MESSAGES_PX;
@@ -371,7 +333,7 @@ export function onCallPlaced(listener: (moved: boolean) => void): void {
 }
 let drawnForm = "";
 function tellPlaced(): void {
-  const form = `${dom.callFeed.hidden} ${video} ${where}`;
+  const form = `${dom.callFeed.hidden} ${video}`;
   if (form === drawnForm) return;
   drawnForm = form;
   for (const listener of placed) listener(false);
@@ -379,7 +341,7 @@ function tellPlaced(): void {
 
 /** Someone goes to a message: the chat is there again. */
 export function openChat(): void {
-  if (chatClosed()) keep({ ...kept[where], size: "split" });
+  if (chatClosed()) keep({ ...kept, size: "split" });
 }
 
 /** What the line can do now, read once: from the call's height to its place, at the ends one of the two other sizes. */
@@ -387,7 +349,7 @@ function measure(): { height: number; least: number; most: number; placeAt(heigh
   const total = dom.chat.clientHeight;
   const most = mostOfCall();
   const least = Math.min(leastPx(), most || Infinity);
-  const { share } = kept[where];
+  const { share } = kept;
   const start = dom.callFeed.offsetHeight;
   // Closed, the chat opens once the line is nearer to the furthest a drag goes than to where it was. No drag closes it.
   const closed = sizeNow === "tall" ? (most + start) / 2 : Infinity;
@@ -409,21 +371,21 @@ function measure(): { height: number; least: number; most: number; placeAt(heigh
     const { height, placeAt } = measure();
     return { to: (by) => fitCall(placeAt(height + by)), end: (by) => keep(placeAt(height + by)) };
   });
-  grip.addEventListener("dblclick", () => keep(usual(where)));
+  grip.addEventListener("dblclick", () => keep(USUAL));
   grip.addEventListener("keydown", (event) => {
     const { height, least, most, placeAt } = measure();
     let next: Place;
     if (event.key === "ArrowUp") next = placeAt(sizeNow === "tall" ? most : height - STEP_PX);
     else if (event.key === "ArrowDown") next = placeAt(sizeNow === "row" ? least : height + STEP_PX);
-    else if (event.key === "Home") next = { ...kept[where], size: "row" };
-    else if (event.key === "End") next = { ...kept[where], size: "tall" };
+    else if (event.key === "Home") next = { ...kept, size: "row" };
+    else if (event.key === "End") next = { ...kept, size: "tall" };
     else return;
     event.preventDefault();
     keep(next);
   });
   // From one end first back to the line's last place, where there is room for one.
-  up.addEventListener("click", () => keep({ ...kept[where], size: sizeNow === "tall" ? "split" : "row" }));
-  down.addEventListener("click", () => keep({ ...kept[where], size: sizeNow === "row" && mostOfCall() > 0 ? "split" : "tall" }));
+  up.addEventListener("click", () => keep({ ...kept, size: sizeNow === "tall" ? "split" : "row" }));
+  down.addEventListener("click", () => keep({ ...kept, size: sizeNow === "row" && mostOfCall() > 0 ? "split" : "tall" }));
 }
 
 /** Whether the feed is on the screen, not behind the list of conversations or an open Workspace of a phone. */

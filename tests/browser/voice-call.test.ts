@@ -565,7 +565,7 @@ browserTest("on a phone in a room the call's buttons stay in sight, and a prompt
     await end.tap({ timeout: 5000, trial: true });
     await umit.page.locator("#back-btn").tap();
     await button(umit.page, "Hang up").locator("visible=true").first().tap({ timeout: 5000, trial: true });
-    await button(umit.page, "Show").locator("visible=true").first().tap({ timeout: 5000 });
+    await umit.page.locator("#call-away").getByRole("button", { name: /^In a call/ }).tap({ timeout: 5000 });
     await end.tap({ timeout: 5000 });
     await can.page.getByText("umit left. The call ended.").waitFor({ timeout: 5000 });
     expect(await umit.live()).toBe(0);
@@ -667,7 +667,7 @@ browserTest("whoever gives up while the phone still asks for the microphone is n
     const nobody = async () => {
       await Bun.sleep(1000);
       expect(await umit.live()).toBe(0);
-      expect(await can.page.getByText("With umit").count()).toBe(0);
+      expect(await can.page.locator(".call-line").getByText("With umit").count()).toBe(0);
     };
 
     // Not now, while its way to the Hub is slow and the phone's answer comes first.
@@ -682,7 +682,7 @@ browserTest("whoever gives up while the phone still asks for the microphone is n
 
     // Join is on its way to the Hub already: she leaves as soon as she is in.
     slow = false;
-    await button(can.page, "Call umit").click({ timeout: 10_000 });
+    await button(can.page, "Call umit").first().click({ timeout: 10_000 });
     await prompt.getByRole("button", { name: "Join" }).tap({ timeout: 10_000 });
     slow = true;
     await allow();
@@ -696,7 +696,7 @@ browserTest("whoever gives up while the phone still asks for the microphone is n
     // The caller gives up while her phone still asks.
     const hangUp = can.page.locator("#call-hangup");
     if (await hangUp.isVisible()) await hangUp.click();
-    await button(can.page, "Call umit").click({ timeout: 10_000 });
+    await button(can.page, "Call umit").first().click({ timeout: 10_000 });
     await prompt.getByRole("button", { name: "Join" }).tap({ timeout: 10_000 });
     await hangUp.click();
     await prompt.waitFor({ state: "detached", timeout: 5000 });
@@ -705,7 +705,7 @@ browserTest("whoever gives up while the phone still asks for the microphone is n
     expect(answers).toEqual([false, true]);
 
     // And the next call works.
-    await button(can.page, "Call umit").click({ timeout: 10_000 });
+    await button(can.page, "Call umit").first().click({ timeout: 10_000 });
     await prompt.getByRole("button", { name: "Join" }).tap({ timeout: 10_000 });
     await allow();
     await can.page.locator("#call-line", { hasText: "With umit" }).waitFor({ timeout: 10_000 });

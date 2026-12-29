@@ -1,6 +1,6 @@
 // The line between a call and the chat (Ümit #43605, #43613): dragged by mouse and finger, its two arrows, the call as one
 // row, where the line stays; everyone in the call as a small picture with a green edge on whoever talks (#43672); and the
-// camera that goes on while I look at another room, with the way back (#43666); the call beside a Workspace under the chat
+// camera that goes on while I look at another room, with the row there (#43666, #47837); the call beside a Workspace under the chat
 // (#43760), and its buttons' size and words (#43764). Chrome's test camera is green.
 import { afterAll, beforeAll, expect } from "bun:test";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
@@ -25,8 +25,7 @@ interface Someone {
   context: BrowserContext;
   errors: string[];
 }
-/** `along`: with the switch for how a call looks in another room turned on, which is off until that is decided. */
-async function open(person: string, { phone = 0, along = false, size = [1280, 900] } = {}): Promise<Someone> {
+async function open(person: string, { phone = 0, size = [1280, 900] } = {}): Promise<Someone> {
   const context = await chrome.newContext({
     viewport: phone ? { width: phone, height: 780 } : { width: size[0]!, height: size[1]! },
     isMobile: phone > 0,
@@ -61,14 +60,6 @@ async function open(person: string, { phone = 0, along = false, size = [1280, 90
     [hub.session(person)!, person],
   );
   const page = await context.newPage();
-  if (along) {
-    await page.route("**/app.js*", async (route) => {
-      const response = await route.fetch();
-      const code = (await response.text()).split("ALONG_IN_OTHER_ROOMS = false");
-      expect(code.length).toBe(2);
-      await route.fulfill({ response, body: code.join("ALONG_IN_OTHER_ROOMS = true") });
-    });
-  }
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   return { person, page, context, errors };
@@ -176,7 +167,7 @@ async function deaf(who: Someone): Promise<void> {
     const r = document.querySelector(s)!.getBoundingClientRect();
     return r.width > 0 && r.left < x + width && r.right > x && r.top < y + height - 1 && r.bottom > y + 1;
   }), box)).toEqual([]);
-  await shot(who, `deaf-${who.page.viewportSize()!.width}-${await who.page.locator("#call-feed").evaluate((el) => (el.classList.contains("along") ? "along" : "row"))}`);
+  await shot(who, `deaf-${who.page.viewportSize()!.width}-row`);
   await who.page.evaluate(() => (window as unknown as { over(): void }).over());
   await note.waitFor({ state: "detached", timeout: 5000 });
   expect(await call(who)).toBe(before);
@@ -370,45 +361,30 @@ callTest("on a phone a finger drags the line, the row fits 390 and 320 px, and t
   return [umit, can];
 });
 
-callTest("the line stays where it was left, also after a reload, in the call's room and elsewhere each for itself", ["can", "umit"], async () => {
+callTest("the line stays where it was left, also after another room and a reload", ["can", "umit"], async () => {
   const { launch, other } = await rooms("can", "umit");
   const can = await open("can");
   await enter(can, launch);
   await connectAndCall();
   const near = async (px: number) => Math.abs((await call(can)) - px) <= 2;
-  const own = await call(can);
   await drag(can, -120);
   const inRoom = await call(can);
-
   const visit = async (room: string): Promise<void> => {
     await can.page.evaluate((id) => (location.hash = `#/c/${id}`), room);
     await frames(can);
   };
   await visit(other);
-  // As it was before the line: smaller, not a row.
-  const usual = await call(can);
-  expect(usual).toBeGreaterThan(170);
-  expect(usual).toBeLessThan(own - 50);
-  expect(await can.page.locator("#call-feed.as-row").count()).toBe(0);
-  await drag(can, 50);
-  const elsewhere = await call(can);
-  expect(Math.abs(elsewhere - usual - 50)).toBeLessThanOrEqual(2);
+  expect(await can.page.locator("#call-feed, #call-strip").filter({ visible: true }).count()).toBe(0);
   await visit(launch);
   expect(await near(inRoom)).toBe(true);
   await button(can, "Open the chat fully").click();
-  await visit(other);
-  expect(await near(elsewhere)).toBe(true);
-
   await can.page.reload();
-  await visit(launch);
   await until(async () => (await can.page.locator("#call-feed").isHidden()) && (await can.page.locator("#conv-call-btn").getAttribute("aria-label")) === "Call people in this room", "the end of the call", 10_000);
   await connectAndCall();
   await isRow(can);
   await button(can, "Close the chat").click();
   await frames(can);
   expect(await near(inRoom)).toBe(true);
-  await visit(other);
-  expect(await near(elsewhere)).toBe(true);
   return [can];
 
   async function connectAndCall(): Promise<void> {
@@ -417,7 +393,7 @@ callTest("the line stays where it was left, also after a reload, in the call's r
   }
 });
 
-callTest("my camera goes on while I look at other rooms, on a computer and a phone, and the call's name leads back, to its thread if I left it open", ["can", "umit"], async () => {
+callTest("in another room the call is one thin row at the very top, with its room, time, microphone and Hang up; my camera goes on, and the row leads back, to the call's thread if I left it open (Can #47837)", ["can", "umit"], async () => {
   const { launch, other } = await rooms("can", "umit");
   await post(hub, "/api/settings", "umit", { from: "umit", key: "threads", value: true });
   const [can, umit] = [await open("can"), await open("umit", { phone: 390 })];
@@ -430,26 +406,39 @@ callTest("my camera goes on while I look at other rooms, on a computer and a pho
   await picture(umit, "can").waitFor({ timeout: 5000 });
   const seen = (who: Someone, name: string) => picture(who, name).locator("canvas").evaluate((c: HTMLCanvasElement) => c.toDataURL());
   for (const [who, viewer] of [[can, umit], [umit, can]] as const) {
-    const back = who.page.locator("#call-feed").getByRole("button", { name: "Back to the call in #launch" });
+    const row = who.page.locator("#call-away");
+    const back = row.getByRole("button", { name: /^In a call: #launch \d+:\d\d$/ });
     expect(await back.count()).toBe(0);
     for (const at of [other, "all", other]) {
       await who.page.evaluate((id) => (location.hash = `#/c/${id}`), at);
       await back.waitFor({ timeout: 2000 });
+      // Nothing else of the call is there, and its room's button is grey.
+      expect(await who.page.locator("#call-feed, #call-strip, .call-bar").filter({ visible: true }).count()).toBe(0);
+      if (at === other) expect(await who.page.locator("#conv-call-btn").isDisabled()).toBe(true);
+      const [box, app] = [(await row.boundingBox())!, (await who.page.locator(".conv-header").boundingBox())!];
+      expect([box.x, box.y, box.width, box.height]).toEqual([0, 0, who.page.viewportSize()!.width, who === can ? 32 : 44]);
+      expect(app.y).toBeGreaterThanOrEqual(box.height);
+      const send = (await who.page.locator("#composer").boundingBox())!;
+      expect(send.y + send.height).toBeLessThanOrEqual(who.page.viewportSize()!.height);
+      for (const name of ["Turn your microphone off", "Hang up", "Camera off"]) await row.getByRole("button", { name }).click({ trial: true, timeout: 5000 });
       expect(await plays(who)).toBe(true);
       // The other goes on seeing it move.
       const before = await seen(viewer, who.person);
       await until(async () => (await seen(viewer, who.person)) !== before, "the next picture");
     }
+    await shot(who, `away-${who.page.viewportSize()!.width}`);
+    await row.getByRole("button", { name: "Turn your microphone off" }).click();
+    await row.getByRole("button", { name: "Your microphone is off: turn it on" }).click({ timeout: 5000 });
     await back.click();
     await until(async () => (await hash(who)) === `#/c/${launch}`, "the call's room");
-    await until(async () => (await back.count()) === 0, "its plain name");
+    await until(async () => (await back.count()) === 0, "the row to go");
     expect(await plays(who)).toBe(true);
   }
   const thread = await umit.page.locator("#message-list li", { hasText: "started a call in this room" }).first().getAttribute("data-seq");
   await umit.page.evaluate((to) => (location.hash = to), `#/c/${launch}/t/${thread}`);
   await umit.page.locator("#thread-crumb").waitFor({ timeout: 5000 });
   await umit.page.evaluate((id) => (location.hash = `#/c/${id}`), other);
-  await umit.page.getByRole("button", { name: "Back to the call in #launch" }).tap({ timeout: 5000 });
+  await umit.page.locator("#call-away").getByRole("button", { name: /^In a call/ }).tap({ timeout: 5000 });
   await until(async () => (await hash(umit)) === `#/c/${launch}/t/${thread}`, "the call's thread");
   return [can, umit];
 });
@@ -507,10 +496,10 @@ callTest("the row has everyone and the listening agents, a green edge and a word
   await edge(can, "umit's screen").waitFor({ timeout: 5000 });
   expect(await can.page.locator(".call-corner.talking").count()).toBe(0);
   await shot(can, "row-screen-and-camera");
-  // Another room has both as well, the camera in the corner of the screen.
+  // In another room it goes on.
   const { conversationId } = (await post(hub, "/api/messages", "can", { from: "can", to: "#other", text: "elsewhere" })).message;
   await can.page.evaluate((id) => (location.hash = `#/c/${id}`), conversationId);
-  await can.page.locator("#call-feed.elsewhere .call-screen > .call-corner").waitFor({ timeout: 5000 });
+  await can.page.locator("#call-away").waitFor({ timeout: 5000 });
   expect(await plays(can)).toBe(true);
   codex.connection.close();
   return [can, umit, zarife];
@@ -536,96 +525,6 @@ callTest("without a camera the line still opens and closes the chat, and the cal
   await shot(can, "tall-no-camera");
   return [can];
 });
-
-callTest("with the switch for it on, a call in another room starts as its name, time and buttons over everyone in it, and the line pulled down makes it the large view, apart from the line in its own room", ["can", "umit"], async () => {
-  const { launch, other } = await rooms("can", "umit");
-  const codex = await connectAgent(hub, "codex");
-  await post(hub, `/api/conversations/${launch}/members`, "can", { from: "can", ids: [codex.id] });
-  const [can, umit] = [await open("can", { along: true }), await open("umit", { phone: 320, along: true })];
-  for (const who of [can, umit]) await enter(who, launch);
-  await begin(can, launch, codex.id);
-  await umit.page.getByRole("alertdialog").getByRole("button", { name: "Join" }).click({ timeout: 10_000 });
-  for (const who of [can, umit]) await cameraOn(who);
-  await picture(umit, "can").waitFor({ timeout: 5000 });
-  await picture(can, "umit").waitFor({ timeout: 5000 });
-  for (const who of [can, umit]) {
-    const visit = async (room: string): Promise<void> => {
-      await who.page.evaluate((id) => (location.hash = `#/c/${id}`), room);
-      await frames(who);
-    };
-    // The call's own room is as without the switch.
-    expect(await who.page.locator("#call-feed.along").count()).toBe(0);
-    await drag(who, -60);
-    const inRoom = await call(who);
-    const isAlong = async (): Promise<void> => {
-      await who.page.locator("#call-feed.along").waitFor({ timeout: 5000 });
-      await frames(who);
-      const names = who.page.locator(".call-tiles :is(figcaption, .call-face-name)").filter({ visible: true });
-      expect((await names.allInnerTexts()).sort()).toEqual([who === can ? "umit" : "can", "You", "codex"].sort());
-      expect(await who.page.locator("#call-feed :is(.call-wave, .call-written)").filter({ visible: true }).count()).toBe(0);
-      for (const name of [/microphone/, /^Hang up$/, /^Back to the call in #launch$/]) await who.page.locator("#call-feed").getByRole("button", { name }).click({ trial: true, timeout: 5000 });
-      const [name, time, end] = await Promise.all([".call-feed-title", ".call-time", ".call-end"].map((part) => who.page.locator(`#call-feed ${part}`).boundingBox()));
-      expect(time!.y).toBeGreaterThanOrEqual(name!.y + name!.height - 2);
-      expect(end!.x).toBeGreaterThan(name!.x + name!.width);
-      expect(await call(who)).toBeLessThan(160);
-      expect(await who.page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
-    };
-    const isLarge = async (): Promise<void> => {
-      await frames(who);
-      expect(await who.page.locator("#call-feed.along, #call-feed.as-row").count()).toBe(0);
-      expect(await height(who, ".call-player")).toBeGreaterThan(60);
-      expect(await chat(who)).toBeGreaterThan(60);
-    };
-    await visit(other);
-    await isAlong();
-    await who.page.locator(".call-tiles .talking").first().waitFor({ timeout: 5000 });
-    await shot(who, `along-${who.page.viewportSize()!.width}`);
-    // By hand, then by the arrows, then by the keyboard.
-    const row = await call(who);
-    await drag(who, 130);
-    await isLarge();
-    const large = await call(who);
-    expect(Math.abs(large - row - 130)).toBeLessThanOrEqual(2);
-    await shot(who, `along-large-${who.page.viewportSize()!.width}`);
-    await drag(who, -130);
-    await isAlong();
-    await button(who, "Close the chat").click();
-    await isLarge();
-    expect(Math.abs((await call(who)) - large)).toBeLessThanOrEqual(2);
-    await button(who, "Open the chat fully").click();
-    await isAlong();
-    await line(who).focus();
-    await who.page.keyboard.press("ArrowDown");
-    await isLarge();
-    await who.page.keyboard.press("Home");
-    await isAlong();
-    expect(await plays(who)).toBe(true);
-    // None of it moved the line in the call's own room, nor the other way round.
-    await visit(launch);
-    expect(Math.abs((await call(who)) - inRoom)).toBeLessThanOrEqual(2);
-    await button(who, "Close the chat").click();
-    await frames(who);
-    expect(await chat(who)).toBe(0);
-    await visit(other);
-    await isAlong();
-    await visit(launch);
-    expect(await chat(who)).toBe(0);
-  }
-  // A camera and a screen of one person at once are one of the tiles, the screen; the note of a whisper is under them.
-  await button(can, "Share your screen").click();
-  await umit.page.evaluate((id) => (location.hash = `#/c/${id}`), other);
-  await umit.page.locator('.call-screen:not(.blank)').waitFor({ timeout: 10_000 });
-  await frames(umit);
-  const labels = () => umit.page.locator(".call-tiles :is(figcaption, .call-face-name)").filter({ visible: true }).allInnerTexts();
-  await until(async () => String((await labels()).sort()) === String(["You", "can's screen", "codex"].sort()), "one tile for each");
-  const tiles = await umit.page.locator(".call-tiles :is(.call-picture, .call-face)").filter({ visible: true }).evaluateAll((all) => all.map((el) => [el.getBoundingClientRect().width, Math.round(el.getBoundingClientRect().height)]));
-  expect(new Set(tiles.map(String)).size).toBe(1);
-  expect(await umit.page.locator("#composer-input").getAttribute("placeholder")).toBe("Hold to whisper");
-  await deaf(umit);
-  await shot(umit, "along-screen-and-camera-320");
-  codex.connection.close();
-  return [can, umit];
-}, 90_000);
 
 callTest("with the Workspace under the chat the message box, a few messages and the call's buttons stay in sight: the call is its row first, then the Workspace its head", ["can", "umit"], async () => {
   const { launch } = await rooms("can", "umit");
