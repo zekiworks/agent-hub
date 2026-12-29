@@ -13,11 +13,13 @@
 # 4. Starts both units again, always (also when anything fails), and posts the results to #hilde-hub without waking
 #    anyone.
 #
+# BENCH=0: without step 3, which takes about 5 hours more with the live models stopped (seen 2026-12-29).
 # SMOKE=1: train-suggestions --smoke (the export and 5 training steps on a sample) into suggest-training/<date>-smoke;
 # never puts anything live and posts nothing. Log: $HUB_HOME/finetune/weekly.log.
 set -Eeuo pipefail
 
 SMOKE=${SMOKE:-0}
+BENCH=${BENCH:-1}
 # The Hub's folder, as hubHome() (packages/protocol/src/home.ts): ~/.agent-bus wherever it exists, else ~/.agent-hub.
 HUB_HOME=$HOME/.agent-bus
 [[ -e $HUB_HOME ]] || HUB_HOME=$HOME/.agent-hub
@@ -105,7 +107,7 @@ STEP=train-suggestions
 
 # 3. The bench (bench.sh; Ümit #14949, #14950): the other small models fine-tuned on the same export, all tested
 #    against the (possibly new) live model. Measures only; its failure does not fail the retraining.
-if [[ $SMOKE != 1 ]]; then
+if [[ $SMOKE != 1 && $BENCH != 0 ]]; then
   STEP=bench
   "$(dirname "$0")/bench.sh" "$WEEK" "$LIVE" || log "bench failed (exit $?); the retraining result stands"
 fi
