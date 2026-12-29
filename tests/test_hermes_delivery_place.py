@@ -32,6 +32,15 @@ class DeliveryPlaceTests(unittest.TestCase):
         }), [], 'hermes')
         self.assertEqual(text.split('\n')[1], '(In @@web ("Web app") › #ui ("UI work") › thread #3 "Release plan" › sub-thread #9 (untitled).)')
 
+    def test_a_line_of_a_call_asks_for_an_answer_now_that_is_heard(self):
+        # Call #47721: @zeki took a call for written messages, and told a person who heard nothing that it only writes.
+        said = frame()
+        said['message'] |= {'from': 'system', 'fromKind': 'agent', 'systemSource': 'call', 'text': 'call> 🎙 carol: Hermes, can you hear me?', 'wake': ['hermes']}
+        text = bus.format_delivery(said, [], 'hermes')
+        self.assertIn('live call you are in', text)
+        self.assertIn('hear it read aloud', text)
+        self.assertNotIn('hear it read aloud', bus.format_delivery(said | {'wake': False}, [], 'hermes'))
+
     def test_nothing_more_when_in_no_project_or_thread(self):
         self.assertNotIn('(In ', bus.format_delivery(frame(), [], 'hermes'))
 

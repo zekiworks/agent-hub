@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **In a call, listening agents are heard again.** An answer read aloud stopped for good at any sound, even at its own echo from
+  a loudspeaker. Now one stopped in its first 3 seconds begins once more when everyone has paused, and an echo no longer
+  stops it. An agent in Hermes is now told that it is in a call and that people hear its answers.
+- **Speech-to-text gets stuck less often on unclear words.** It wrote them up to twelve times over, which could take half a
+  minute, and what was said meanwhile was lost. Loops such as "h.h.h.h.h" are cut short.
 - **Settings opened while the page is still loading is complete.** It used to lack parts, such as "Who may notify me", until you
   opened it again. Now it says "Loading…" and fills in by itself.
 - **A very long thread no longer slows the page down.** It opens with its newest messages, and **Load earlier messages** brings

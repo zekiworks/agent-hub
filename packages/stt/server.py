@@ -33,7 +33,7 @@ from faster_whisper import WhisperModel
 from faster_whisper.vad import get_speech_timestamps
 
 from language import pick
-from silence import no_speech, unloop, wordless
+from silence import no_speech, unloop, unstutter, wordless
 
 MODEL = os.environ.get("STT_MODEL", "mobiuslabsgmbh/faster-whisper-large-v3-turbo")
 HOST = os.environ.get("STT_HOST", "127.0.0.1")
@@ -239,17 +239,21 @@ class Handler(BaseHTTPRequestHandler):
             # Nobody says more than this in the time: in a short piece, as calls send them, a loop of Whisper's ends sooner.
             # Not for longer sound: with up to 224 tokens of names before it, it would pass Whisper's 448 (Codex #43685).
             most = 16 + math.ceil(10 * duration) if duration <= 15 else None
+            # What it is unsure of it writes anew, up to five times more, each time more at random: 2 s of unclear speech
+            # took 26 s in a call, which had given up by then, and came out as other nonsense (call #47721). Once more is enough.
+            tries = [0.0, 0.4] if most else [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
             with lock:
-                segments, info = model.transcribe(samples, language=language, vad_filter=True, beam_size=5, hotwords=hotwords, max_new_tokens=most)
+                segments, info = model.transcribe(samples, language=language, vad_filter=True, beam_size=5, hotwords=hotwords, max_new_tokens=most, temperature=tries)
                 text = " ".join(s.text.strip() for s in segments).strip()
                 # A word or phrase three or more times in a row may be Whisper looping (Can #20953: one "codex" came out
                 # eleven times) or really said so (Can #20969: "message bus" ten times). Transcribed once more without the
                 # name hints and without leaning on the text so far: a loop does not come back, a repeat said does.
                 if unloop(text) != text:
-                    again, _ = model.transcribe(samples, language=language, vad_filter=True, beam_size=5, condition_on_previous_text=False, max_new_tokens=most)
+                    again, _ = model.transcribe(samples, language=language, vad_filter=True, beam_size=5, condition_on_previous_text=False, max_new_tokens=most, temperature=tries)
                     second = " ".join(s.text.strip() for s in again).strip()
                     if unloop(second) == second:
                         text = second
+                text = unstutter(text)
                 if no_speech(text):
                     text = ""
         except Exception as error:  # undecodable audio and the like: the caller sends the voice message without text

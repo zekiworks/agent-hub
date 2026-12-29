@@ -568,7 +568,7 @@ export function replyFooter(delivery: Delivery): string {
   if (delivery.wake && isSpokenLine(message))
     return (
       "(This was just said in a live call you are in, and people wait in silence for your answer. Answer now, before any other work: " +
-      "one or two sentences, from what you know. If you would have to look something up, say so first, then look and answer again. " +
+      "one or two sentences, from what you know; they hear it read aloud, unless they turned that off. If you would have to look something up, say so first, then look and answer again. " +
       `If nothing is asked of you, end your turn without writing. ${target}.)`
     );
   // @resources is the bus's own notice sender: it never acts on a message; the agent that handed it over already passed.

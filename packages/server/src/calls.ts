@@ -1091,7 +1091,7 @@ export class Calls {
     for (const call of this.calls) {
       if (call.text?.speaks) call.voice?.giveWay();
       const answer = call.voice && new Float32Array(CALL_FRAME);
-      const reading = answer !== undefined && call.voice!.read(answer, !call.text?.speaking);
+      const reading = answer !== undefined && call.voice!.read(answer, !call.text?.speaking, call.text?.paused);
       if (call.seats.size < 2 && !reading) continue;
       const seats = [...call.seats.values()].filter((seat) => seat.socket);
       const mixes = seats.map(() => (reading ? answer!.slice() : new Float32Array(CALL_FRAME)));
