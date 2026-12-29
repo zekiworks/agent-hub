@@ -193,7 +193,7 @@ A website setting, off by default, per browser (Settings → Messages → Thread
 - **Starting one:** with threads on, click the conversation name in a room (including `#all`), project or group, or
   choose "New thread…" in ⋯. Give it a title and optionally a first message. It opens at once; its bar in the room reads
   "↳ Title · no replies yet" until someone answers. "Where" at the top picks the place: "A new thread in #room" (the default),
-  "A sub-thread of:" one of the room's titled threads (chosen in a list, newest first, with a search box; the first
+  "Inside another thread (a sub-thread)" one of the room's titled threads (chosen in a list, newest first, with a search box; the first
   message answers that thread's newest message and starts a sub-thread there), or, in a root project only, "A
   sub-group: a new room in @@project" (a name and members; the room is made private under the project).
 - **In the room:** the chain's first message (its root) shows "↳ 3 replies · 1 new · last @logic 17:10"; the replies
@@ -315,7 +315,7 @@ A website setting, off by default, per browser (Settings → Messages → Thread
 - **Sub-threads:** in an open thread, **Start a sub-thread here** (the branch icon) in a message's ⋯ asks for a name
   and makes that message the start of a side topic: it and every reply chain under it belong to the sub-thread, not
   the thread. That ⋯ entry is its only place (Ümit #25702, #25942): no branch icon beside paragraphs or in the visible
-  row. New thread's Where "A sub-thread of:" starts one on a whole thread. In the thread the start shows a bar "↳
+  row. New thread's Where "Inside another thread (a sub-thread)" starts one on a whole thread. In the thread the start shows a bar "↳
   Name · 2 replies · 1 new · last @x 17:10", and its replies are not listed there. The bar opens it at
   `#/c/<room>/t/<start>`, under "‹ Back to <thread's title> › Name ✎ · 2 replies · All threads" (on a phone only
   the name); "‹ Back to …", a phone's ← or Esc goes back to the thread, and the name's ✎ renames the sub-thread. Writing in it
