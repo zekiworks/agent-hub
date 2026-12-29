@@ -195,7 +195,7 @@ browserTest("on a phone, tapping the room's name opens New thread with ↻ besid
     await write.click();
     await page.waitForFunction((el) => (el as HTMLInputElement).value === "thread: Refund rules for damaged items", await title.elementHandle(), { timeout: 10_000 });
     // A sub-thread: ↻ still beside its title, and writes it from the first message.
-    await form.getByText("A sub-thread of:", { exact: true }).click();
+    await form.getByText("Inside another thread (a sub-thread)", { exact: true }).click();
     await form.getByText("Sub-thread title", { exact: false }).waitFor({ timeout: 10_000 });
     expect(await write.isVisible()).toBe(true);
     await title.fill("");

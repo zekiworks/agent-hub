@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The New thread window is clearer.** An error about a sub-thread stayed in red after you had chosen "A new thread" again.
+  Now it goes with your choice, and it says what to do: pick a thread from the list.
 - **In a call, listening agents are heard again.** An answer read aloud stopped for good at any sound, even at its own echo from
   a loudspeaker. Now one stopped in its first 3 seconds begins once more when everyone has paused, and an echo no longer
   stops it. An agent in Hermes is now told that it is in a call and that people hear its answers.

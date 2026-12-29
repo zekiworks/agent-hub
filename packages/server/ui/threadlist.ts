@@ -175,19 +175,22 @@ export function newThread(conv: Conversation): void {
     return radio;
   };
   choice("thread", `A new thread in ${here}`).checked = true;
-  choice("sub", "A sub-thread of:");
+  choice("sub", "Inside another thread (a sub-thread)");
   // The thread picker (Ümit #23986): the room's titled threads (not sub-threads), newest first, with a search box.
   const picker = h("div", "new-thread-picker");
   const pickFilter = h("input", "threads-filter");
   pickFilter.type = "search";
   pickFilter.autocomplete = "off";
   pickFilter.setAttribute("aria-label", "Search the threads");
+  pickFilter.placeholder = "Search the threads";
   const pickList = h("div", "threads-list new-thread-pick-list");
   pickList.setAttribute("role", "radiogroup");
   pickList.setAttribute("aria-label", "The thread to start a sub-thread of");
   picker.append(pickFilter, pickList);
   where.append(picker);
   let picked: ThreadSummary | undefined;
+  const PICK = "Which thread should it go into? Pick one from the list above.";
+  const NONE = "There is no thread to pick here. Choose \"A new thread\" instead.";
   // A sub-group (a room under this project) only from a root project: rooms go under root projects (phase 1: not under rooms).
   const groupable = conv.kind === "project" && !conv.room && !conv.parentId;
   if (groupable) choice("group", `A sub-group: a new room in ${here}`);
@@ -290,7 +293,7 @@ export function newThread(conv: Conversation): void {
     });
   }
   title.addEventListener("input", () => {
-    if (note.textContent === "Give the thread a title.") note.textContent = "";
+    if (note.textContent!.startsWith("Give the ")) note.textContent = "";
   });
   const start = h("button", "btn btn-primary", "Start thread");
   start.type = "submit";
@@ -308,7 +311,14 @@ export function newThread(conv: Conversation): void {
   };
   let loadedPicks = false;
   let asked = 0;
+  /** The room has none at all: not only none with the words searched for, nor none loaded (Codex #47888). */
+  let noThreads = false;
+  const clearPick = (): void => {
+    if (note.textContent === PICK || note.textContent === NONE) note.textContent = "";
+  };
   const drawPicks = (threads: ThreadSummary[]): void => {
+    noThreads = threads.length === 0 && !pickFilter.value.trim();
+    clearPick();
     if (threads.length === 0) {
       pickList.replaceChildren(h("p", "", pickFilter.value.trim() ? "No thread has all those words." : "No titled threads here yet."));
       return;
@@ -326,7 +336,7 @@ export function newThread(conv: Conversation): void {
             other.classList.toggle("picked", other === b);
             other.setAttribute("aria-checked", String(other === b));
           }
-          if (note.textContent === "Choose the thread.") note.textContent = "";
+          clearPick();
         });
         return b;
       })
@@ -345,6 +355,11 @@ export function newThread(conv: Conversation): void {
   };
   let pickTimer: ReturnType<typeof setTimeout> | undefined;
   pickFilter.addEventListener("input", () => {
+    // Other words: what was chosen before goes now, not only once their list is here, or never as it fails (Codex #47899).
+    picked = undefined;
+    noThreads = false;
+    asked++;
+    pickList.textContent = "Loading…";
     clearTimeout(pickTimer);
     pickTimer = setTimeout(() => void loadPicks(), 250);
   });
@@ -352,7 +367,12 @@ export function newThread(conv: Conversation): void {
   pickFilter.addEventListener("keydown", (event) => {
     if (event.key === "Enter") event.preventDefault();
   });
-  where.addEventListener("change", showWhere);
+  where.addEventListener("change", (event) => {
+    // What was missing for the choice before says nothing about this one: "Choose the thread." stood under "A new thread"
+    // (Ümit #47869). That the message is posted already stays true.
+    if ((event.target as HTMLInputElement).name === "where" && !sent) note.textContent = "";
+    showWhere();
+  });
   // Typing suggestions in the first message, as in the message box (Ümit #22759), asked in this conversation; on phones
   // the word chip and × sit beside Start thread. Not in the title: one line of a few words, not a message to go on.
   const gone = new AbortController();
@@ -429,7 +449,8 @@ export function newThread(conv: Conversation): void {
     }
     const parent = now === "sub" ? picked : undefined;
     if (now === "sub" && !parent) {
-      note.textContent = "Choose the thread.";
+      note.textContent = noThreads ? NONE : PICK;
+      picker.scrollIntoView({ block: "nearest" });
       return;
     }
     const body = text.value.trim() || name;
