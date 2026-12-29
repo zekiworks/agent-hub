@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Back from another app, a call hears you again by itself.** An iPhone turns the microphone off while you look at another
+  app, and could leave it off after you came back until you pressed the button.
 - **In a call, a microphone that stops sending is noticed and opened again.** Safari could end it or hold it back during a
   call: the button then did nothing, and nobody heard you. Now the page opens it again by itself, or when you press the
   microphone button. In another room, the row at the top says "Nobody hears you" until it is back.

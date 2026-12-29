@@ -400,7 +400,7 @@ browserTest("in a call and another room, a microphone that ends or sends nothing
   try {
     // The page's own sources of sound, to be cut off as a browser does that says its microphone runs.
     await umit.page.evaluate(() => {
-      const w = window as unknown as { sources: MediaStreamAudioSourceNode[]; asked: number; refuse?: boolean };
+      const w = window as unknown as { sources: MediaStreamAudioSourceNode[]; asked: number; refuse?: boolean; slow?: boolean };
       w.sources = [];
       (w as unknown as { takers: AudioNode[] }).takers = [];
       w.asked = 0;
@@ -422,7 +422,13 @@ browserTest("in a call and another room, a microphone that ends or sends nothing
       navigator.mediaDevices.getUserMedia = async (c) => {
         w.asked++;
         if (w.refuse) throw new DOMException("busy", "NotReadableError");
-        return ask(c);
+        const stream = await ask(c);
+        if (w.slow) {
+          // Late, and still kept off by the device.
+          await new Promise((done) => setTimeout(done, 1500));
+          Object.defineProperty(stream.getAudioTracks()[0]!, "muted", { get: () => true });
+        }
+        return stream;
       };
     });
     const hers = (await post(hub, "/api/messages", "umit", { from: "umit", to: "#her-second-room", text: "she writes here meanwhile" })).message.conversationId;
@@ -476,6 +482,57 @@ browserTest("in a call and another room, a microphone that ends or sends nothing
     expect([await umit.sent(300), await asked(), await deaf.count()]).toEqual([0, before, 0]);
     await row.getByRole("button", { name: "Your microphone is off: turn it on" }).click({ timeout: 5000 });
     await speaks("turned on again");
+
+    // Kept off while I look at another app, and still so once I am back: opened again by itself then, not before, and not
+    // when the device gives it back in time (Ümit #48502).
+    const see = (state: "hidden" | "visible") => umit.page.evaluate((state) => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, state);
+    const device = (type: "mute" | "unmute") => umit.page.evaluate((type) => void (window as unknown as { tracks: MediaStreamTrack[] }).tracks.at(-1)!.dispatchEvent(new Event(type)), type);
+    const away = await asked();
+    await see("hidden");
+    await device("mute");
+    await deaf.waitFor({ timeout: 5000 });
+    await Bun.sleep(3500);
+    expect(await asked()).toBe(away);
+    await see("visible");
+    await speaks("back from another app");
+    expect([await asked(), await deaf.count()]).toEqual([away + 1, 0]);
+    await see("hidden");
+    await device("mute");
+    await deaf.waitFor({ timeout: 5000 });
+    await see("visible");
+    await device("unmute");
+    await speaks("given back in time");
+    await Bun.sleep(2500);
+    expect(await asked()).toBe(away + 1);
+    // Cut only once I am back, or again after it was given back: something else may be using it (Codex #48509).
+    await see("hidden");
+    await see("visible");
+    await Bun.sleep(500);
+    await device("mute");
+    await Bun.sleep(3000);
+    expect([await asked(), await deaf.count()]).toEqual([away + 1, 1]);
+    await see("hidden");
+    await see("visible");
+    await device("unmute");
+    await device("mute");
+    await Bun.sleep(3000);
+    expect([await asked(), await deaf.count()]).toEqual([away + 1, 1]);
+    // Back a second time while it is being opened, and the new one is kept off as well: not asked for over and over.
+    const slow = (on: boolean) => umit.page.evaluate((on) => void ((window as unknown as { slow: boolean }).slow = on), on);
+    await slow(true);
+    await see("hidden");
+    await see("visible");
+    await umit.page.waitForFunction((n) => (window as unknown as { asked: number }).asked === n, away + 2, { timeout: 5000 });
+    await see("hidden");
+    await see("visible");
+    await Bun.sleep(4500);
+    expect([await asked(), await deaf.count()]).toEqual([away + 2, 1]);
+    await slow(false);
+    await row.getByRole("button", { name: "Your device keeps your microphone off: nobody hears you. Press to open it again" }).click({ timeout: 5000 });
+    await speaks("opened by its button after that");
 
     // Its processor failed: that way stays silent for good, so there is a new one.
     await Bun.sleep(1000);

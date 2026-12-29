@@ -73,6 +73,8 @@ export interface Sound {
   /** It is being opened again; when it last was so by itself. */
   reopening?: true;
   triedAt?: number;
+  /** When I came back to the page, until its microphone was looked at or changed. */
+  backAt?: number;
   /** That it stays lost has been said. */
   lostSaid?: true;
   /** What takes its sound to the call, and what it comes from. */
@@ -173,6 +175,8 @@ function hearFrom(mine: Sound, mic: MediaStream): void {
   const cut = (on: boolean): void => {
     if (mine.closed || mine.mic !== mic || mine.cut === on) return;
     mine.cut = on;
+    // Coming back is about the cut from before it, not about a later one with the page in front (Codex #48509).
+    if (mine.backAt !== undefined && (!on || performance.now() - mine.backAt > CUT_BEFORE_MS)) mine.backAt = undefined;
     if (on) showNotice(CUT);
     else {
       if (noticeText === CUT) noticeText = "";
@@ -196,12 +200,18 @@ const QUIET_MS = 60_000;
 
 /** One that is lost again so soon after it was opened by itself waits for a press. */
 const TRY_AGAIN_MS = 30_000;
+/** So long after I came back to the page the device has had time to give the microphone back by itself. */
+const BACK_MS = 1000;
+/** The device's word that it had cut the microphone meanwhile can come this long after the page is in front again. */
+const CUT_BEFORE_MS = 300;
 const LOST = "Nothing comes from your microphone, so the others can't hear you. Press the microphone button to open it again.";
 
 /**
  * Every second: whether the call still gets my sound. Until then a dead microphone looked like one that is on (Ümit
  * #48314). One that is lost is opened again only while the call would hear it: not over a recording, which has a copy of it,
  * nor while the device keeps it or all sound (Codex #48362).
+ * An iPhone keeps it from a Home Screen app that is not in front, and may go on doing so once it is (Ümit #48502): coming
+ * back to the page opens it again, once. Kept off with the page in front all along, something else may be using it.
  */
 function checkMicrophone(): void {
   const mine = sound;
@@ -217,6 +227,14 @@ function checkMicrophone(): void {
   } else if (micTrack(mine)?.readyState !== "live") lose(mine);
   else if (silent(mine)) mine.dueFrom = mine.lost ? mine.dueFrom : at;
   else if (at - Math.max(mine.cameAt, mine.dueFrom) > NOTHING_MS) lose(mine);
+  if (mine.backAt !== undefined && at - mine.backAt > BACK_MS) {
+    if (!mine.cut || mine.muted) mine.backAt = undefined;
+    else if (document.visibilityState === "visible" && mine.audio.state === "running" && !quietFor()) {
+      mine.backAt = undefined;
+      mine.triedAt = at;
+      return void reopen(mine);
+    }
+  }
   // One just opened has its moment for a first piece, too (Codex #48383); one that ended has none to wait for.
   const due = micTrack(mine)?.readyState !== "live" || at - mine.dueFrom > NOTHING_MS;
   if (mine.lost && due && !mine.held && mine.audio.state === "running" && !mine.muted && !mine.cut && !quietFor()) {
@@ -274,6 +292,7 @@ function found(mine: Sound): void {
 async function reopen(mine: Sound): Promise<void> {
   if (mine.reopening || mine.closed || !mine.taker || quietFor()) return;
   mine.reopening = true;
+  mine.backAt = undefined;
   mine.lost = true;
   mine.lostSaid = undefined;
   for (const track of mine.mic?.getTracks() ?? []) track.stop();
@@ -378,6 +397,7 @@ function keepAwake(mine: Sound): void {
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible" || !sound) return;
+  if (!sound.reopening) sound.backAt = performance.now();
   void sound.audio.resume().catch(() => undefined);
   keepAwake(sound);
 });
@@ -1264,7 +1284,7 @@ export function draw(): void {
   // It is on another page or device of mine.
   const bar = at !== undefined && !mine && !headingSeen;
   // Drawn only when something on them changed: a press between two drawings would otherwise land on nothing.
-  const next = JSON.stringify([now, noticeText, bar, sound?.muted, sound?.ticket, busy, showing(), cameraNote(), pictures.childElementCount, away, open !== undefined, sound?.heard !== undefined, words, sound && deafNote()]);
+  const next = JSON.stringify([now, noticeText, bar, sound?.muted, sound?.ticket, busy, showing(), cameraNote(), pictures.childElementCount, away, open !== undefined, sound?.heard !== undefined, words, sound && deafNote(), sound?.reopening]);
   if (next === drawn) return;
   drawn = next;
   drawFeed(
