@@ -173,9 +173,13 @@ function hearFrom(mine: Sound, mic: MediaStream): void {
   const cut = (on: boolean): void => {
     if (mine.closed || mine.mic !== mic || mine.cut === on) return;
     mine.cut = on;
-    mine.back = !on && !mine.muted;
     if (on) showNotice(CUT);
-    else if (noticeText === CUT) noticeText = "";
+    else {
+      if (noticeText === CUT) noticeText = "";
+      // Heard again with its first piece of sound.
+      mine.lost = true;
+      mine.dueFrom = performance.now();
+    }
     sayMuted(mine);
   };
   track?.addEventListener("ended", () => mine.mic === mic && lose(mine));
@@ -213,12 +217,14 @@ function checkMicrophone(): void {
   } else if (micTrack(mine)?.readyState !== "live") lose(mine);
   else if (silent(mine)) mine.dueFrom = mine.lost ? mine.dueFrom : at;
   else if (at - Math.max(mine.cameAt, mine.dueFrom) > NOTHING_MS) lose(mine);
-  if (mine.lost && !mine.held && mine.audio.state === "running" && !mine.muted && !mine.cut && !quietFor()) {
+  // One just opened has its moment for a first piece, too (Codex #48383); one that ended has none to wait for.
+  const due = micTrack(mine)?.readyState !== "live" || at - mine.dueFrom > NOTHING_MS;
+  if (mine.lost && due && !mine.held && mine.audio.state === "running" && !mine.muted && !mine.cut && !quietFor()) {
     // Refused, or silent all the same: it is not asked for over and over.
     if (!mine.lostSaid && (mine.triedAt === undefined || at - mine.triedAt > TRY_AGAIN_MS)) {
       mine.triedAt = at;
       void reopen(mine);
-    } else if (!mine.lostSaid && at - mine.dueFrom > NOTHING_MS) {
+    } else if (!mine.lostSaid) {
       mine.lostSaid = true;
       showNotice(LOST);
     }
