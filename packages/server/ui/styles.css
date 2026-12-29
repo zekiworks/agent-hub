@@ -10357,6 +10357,13 @@ mark.msg-highlight {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.call-away-deaf {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: #b3261e;
+  color: #fff;
+}
 .call-away .call-time {
   flex: none;
   font-weight: 500;

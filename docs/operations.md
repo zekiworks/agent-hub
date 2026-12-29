@@ -1254,6 +1254,9 @@ where the website does. The browser gives the microphone only to an `https` addr
   and behind its Workspace, one thin light yellow row at the very top of the page stands for it: "In a call: #room" or "In a call
   with @name" and its time. A click on it leads back to the call. Beside it are the microphone, **Hang up**, and the camera or
   screen while one is on. **Call** and **Join** of other rooms are grey meanwhile.
+- **When nobody hears you:** if your microphone ends or sends nothing during the call, the page opens it again once by itself. If
+  that doesn't help, or the device keeps it off, its button is crossed out and opens it again when pressed; the others see
+  "(muted)" at your name, and the row in other rooms says "Nobody hears you". The Hub's log keeps the reason.
 - **The line under it** shares the height between the call and the chat: drag its grip, by mouse or finger, or press ↑, ↓,
   Home or End on it; a double click gives the usual height back. **⌃** opens the chat fully: the call is then one row with
   small pictures of the people in it and of the agents listening, its room, the time and the buttons. **⌄** closes the chat,

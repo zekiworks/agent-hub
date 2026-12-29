@@ -348,7 +348,7 @@ browserTest("while a phone keeps the microphone off, its button is crossed out a
     const phone = (type: "mute" | "unmute") => umit.page.evaluate((type) => {
       for (const track of (window as unknown as { tracks: MediaStreamTrack[] }).tracks) if (track.kind === "audio") track.dispatchEvent(new Event(type));
     }, type);
-    const off = button(umit.page, "Your device keeps your microphone off: nobody hears you").locator("visible=true").first();
+    const off = button(umit.page, "Your device keeps your microphone off: nobody hears you. Press to open it again").locator("visible=true").first();
     const muted = can.page.locator(".call-with", { hasText: "umit (muted)" }).locator("visible=true").first();
     const cards = umit.page.locator(".call-card");
     await phone("mute");
@@ -393,6 +393,145 @@ browserTest("while a phone keeps the microphone off, its button is crossed out a
     await umit.context.close();
   }
 }, 60_000);
+
+browserTest("in a call and another room, a microphone that ends or sends nothing is opened again, by itself or by its button, and the row says meanwhile that nobody hears me (Ümit #48314)", async () => {
+  const can = await open("can");
+  const umit = await open("umit");
+  try {
+    // The page's own sources of sound, to be cut off as a browser does that says its microphone runs.
+    await umit.page.evaluate(() => {
+      const w = window as unknown as { sources: MediaStreamAudioSourceNode[]; asked: number; refuse?: boolean };
+      w.sources = [];
+      (w as unknown as { takers: AudioNode[] }).takers = [];
+      w.asked = 0;
+      const make = AudioContext.prototype.createMediaStreamSource;
+      AudioContext.prototype.createMediaStreamSource = function (stream) {
+        const source = make.call(this, stream);
+        const connect = source.connect.bind(source) as (to: AudioNode) => AudioNode;
+        source.connect = ((to: AudioNode) => {
+          // The call's; a recording's meter has one of its own.
+          if (to instanceof AudioWorkletNode) {
+            (w as unknown as { takers: AudioNode[] }).takers.push(to);
+            w.sources.push(source);
+          }
+          return connect(to);
+        }) as typeof source.connect;
+        return source;
+      };
+      const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = async (c) => {
+        w.asked++;
+        if (w.refuse) throw new DOMException("busy", "NotReadableError");
+        return ask(c);
+      };
+    });
+    const hers = (await post(hub, "/api/messages", "umit", { from: "umit", to: "#her-second-room", text: "she writes here meanwhile" })).message.conversationId;
+    await button(can.page, "Call umit").click();
+    await umit.page.getByRole("alertdialog", { name: "can is calling" }).getByRole("button", { name: "Join" }).click({ timeout: 10_000 });
+    await can.page.locator("#call-line", { hasText: "With umit" }).waitFor({ timeout: 10_000 });
+    await umit.page.evaluate((id) => void (location.hash = `#/c/${id}`), hers);
+    const row = umit.page.locator("#call-away");
+    await row.waitFor({ timeout: 5000 });
+    expect(await umit.sent(800)).toBeGreaterThan(5);
+    const asked = () => umit.page.evaluate(() => (window as unknown as { asked: number }).asked);
+    const deaf = row.getByText("Nobody hears you", { exact: true });
+    const muted = can.page.getByText("umit (muted)").locator("visible=true").first();
+    const speaks = async (what: string): Promise<void> => {
+      for (const end = Date.now() + 8000; (await umit.sent(400)) < 5; ) if (Date.now() > end) throw new Error(`nothing is sent: ${what}`);
+    };
+
+    // It ends without a word, as one taken away by the browser: opened again by itself.
+    await umit.page.evaluate(() => (window as unknown as { tracks: MediaStreamTrack[] }).tracks.at(-1)!.stop());
+    await umit.page.waitForFunction(() => (window as unknown as { asked: number }).asked === 2, undefined, { timeout: 8000 });
+    await speaks("after it ended");
+    expect(await deaf.count()).toBe(0);
+
+    // Soon after, one that says that it runs and sends nothing: said, to the others too, until the button is pressed.
+    await umit.page.evaluate(() => (window as unknown as { sources: AudioNode[] }).sources.at(-1)!.disconnect());
+    await deaf.waitFor({ timeout: 8000 });
+    await muted.waitFor({ timeout: 5000 });
+    if (process.env.SHOTS) await umit.page.screenshot({ path: `${process.env.SHOTS}/deaf-row.png` });
+    expect(await asked()).toBe(2);
+    const again = row.getByRole("button", { name: "Nothing comes from your microphone: nobody hears you. Press to open it again" });
+    // Refused, it says why, and can be pressed again.
+    await umit.page.evaluate(() => void ((window as unknown as { refuse: boolean }).refuse = true));
+    await again.click({ timeout: 5000 });
+    await umit.page.waitForFunction(() => (window as unknown as { asked: number }).asked >= 3, undefined, { timeout: 5000 });
+    await umit.page.evaluate(() => void ((window as unknown as { refuse: boolean }).refuse = false));
+    await deaf.waitFor({ timeout: 5000 });
+    await again.click({ timeout: 5000 });
+    await deaf.waitFor({ state: "detached", timeout: 5000 });
+    await speaks("after the press");
+    await muted.waitFor({ state: "hidden", timeout: 5000 });
+    expect(await can.loudest(2500)).toBeGreaterThan(0.01);
+
+    // Kept off by the device, the button opens it again too, and off by her own press it stays off.
+    await umit.page.evaluate(() => (window as unknown as { tracks: MediaStreamTrack[] }).tracks.at(-1)!.dispatchEvent(new Event("mute")));
+    await deaf.waitFor({ timeout: 5000 });
+    await row.getByRole("button", { name: "Your device keeps your microphone off: nobody hears you. Press to open it again" }).click({ timeout: 5000 });
+    await speaks("after the device kept it off");
+    const before = await asked();
+    await row.getByRole("button", { name: "Turn your microphone off" }).click({ timeout: 5000 });
+    await Bun.sleep(4500);
+    expect([await umit.sent(300), await asked(), await deaf.count()]).toEqual([0, before, 0]);
+    await row.getByRole("button", { name: "Your microphone is off: turn it on" }).click({ timeout: 5000 });
+    await speaks("turned on again");
+
+    // Its processor failed: that way stays silent for good, so there is a new one.
+    await Bun.sleep(1000);
+    const taker = () => umit.page.evaluateHandle(() => (window as unknown as { takers: AudioWorkletNode[] }).takers.at(-1)!);
+    const failed = await taker();
+    await umit.page.evaluate(() => ((window as unknown as { sources: AudioNode[] }).sources.at(-1)!.disconnect(), undefined));
+    await failed.evaluate((node) => void node.dispatchEvent(new Event("processorerror")));
+    await deaf.waitFor({ timeout: 5000 });
+    await again.click({ timeout: 10_000 });
+    await speaks("after its processor failed");
+    expect(await umit.page.evaluate((node) => (window as unknown as { takers: AudioWorkletNode[] }).takers.at(-1) !== node, failed)).toBe(true);
+
+    // Ended in the middle of a private recording, which has a copy of it: opened again only after that (Codex #48362).
+    const end = () => umit.page.evaluate(() => {
+      const w = window as unknown as { sources: MediaStreamAudioSourceNode[] };
+      const track = w.sources.at(-1)!.mediaStream.getAudioTracks()[0]!;
+      track.stop();
+      track.dispatchEvent(new Event("ended"));
+    });
+    await umit.page.locator("#voice-btn").click();
+    await umit.page.getByText("Only this room hears you, not the call.").waitFor({ timeout: 10_000 });
+    const sofar = await asked();
+    await end();
+    await Bun.sleep(2500);
+    expect([await asked(), await umit.sent(300)]).toEqual([sofar, 0]);
+    await umit.page.locator("#voice-btn").click();
+    await deaf.waitFor({ timeout: 10_000 });
+    await again.click({ timeout: 10_000 });
+    await speaks("after the recording");
+
+    // Ended while the browser holds all sound back: said, and nothing is opened until it lets go.
+    await umit.page.evaluate(() => {
+      const audio = (window as unknown as { sources: AudioNode[] }).sources.at(-1)!.context as AudioContext;
+      audio.resume = () => Promise.resolve();
+      return audio.suspend();
+    });
+    const held = await asked();
+    await end();
+    await deaf.waitFor({ timeout: 8000 });
+    await Bun.sleep(1500);
+    expect(await asked()).toBe(held);
+    await umit.page.evaluate(() => {
+      const audio = (window as unknown as { sources: AudioNode[] }).sources.at(-1)!.context as AudioContext;
+      delete (audio as { resume?: unknown }).resume;
+    });
+    const back = Date.now();
+    while ((await umit.sent(300)) < 3) {
+      if (Date.now() - back > 10_000) throw new Error("nothing is sent after the browser let go");
+      if (await again.isVisible()) await again.click({ timeout: 2000 }).catch(() => undefined);
+    }
+    expect([...can.errors, ...umit.errors]).toEqual([]);
+  } finally {
+    await can.context.close();
+    await umit.context.close();
+  }
+}, 90_000);
 
 browserTest("words whispered into the box are marked once sent, though sent by Retry; not what was typed in their place, nor another room's draft (Codex #44070)", async () => {
   const can = await open("can");
