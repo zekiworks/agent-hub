@@ -13,6 +13,7 @@ import { ApiError, postJson, SESSION_KEY } from "./api";
 import { backdropButton } from "./backdrop";
 import { drawFeed, drawTalking, feedShown, wordsShown } from "./callfeed";
 import { drawCallRow, type RowParts } from "./callrow";
+import { reportVoice } from "./crashlog";
 import { cameraNote, drawCamera, drawScreen, flipButtons, followCameras, pictures, pressCamera, pressScreen, seenByNote, showing } from "./cameras";
 import { drawWhisperHint } from "./composer";
 import { askChoice } from "./dialogs";
@@ -58,8 +59,25 @@ export interface Sound {
   muted: boolean;
   /** The device keeps the microphone off, as an iPhone does for another app (Ümit #44106). */
   cut: boolean;
+  /** Nothing comes from the microphone, though it is on: it ended, or the browser only says that it runs (Ümit #48314). */
+  lost: boolean;
   /** The device gave it back, which is still to be said: the call hears nothing yet, as during a whisper. */
   back: boolean;
+  /** The browser holds all the call's sound back, as during a phone call; since when. */
+  held: boolean;
+  heldSince?: number;
+  /** When the last piece of sound came from it, from when on the next is due, and since when nobody hears me though I am on. */
+  cameAt: number;
+  dueFrom: number;
+  deafSince?: number;
+  /** It is being opened again; when it last was so by itself. */
+  reopening?: true;
+  triedAt?: number;
+  /** That it stays lost has been said. */
+  lostSaid?: true;
+  /** What takes its sound to the call, and what it comes from. */
+  taker?: AudioWorkletNode;
+  source?: MediaStreamAudioSourceNode;
   closed: boolean;
   /** The feed was brought in front once, on a phone's list. */
   brought?: true;
@@ -95,11 +113,12 @@ function openSound(): { mine: Sound; ready: Promise<void> } {
   audioSession("play-and-record");
   const audio = new AudioContext({ latencyHint: "interactive" });
   void audio.resume().catch(() => undefined);
-  const mine: Sound = { audio, shown: new Set(), sounding: new Set(), muted: false, cut: false, back: false, closed: false };
+  const mine: Sound = { audio, shown: new Set(), sounding: new Set(), muted: false, cut: false, lost: false, held: false, back: false, cameAt: performance.now(), dueFrom: performance.now(), closed: false };
   sound = mine;
   callHere(true);
   // An iPhone can hold the sound back for a moment (a phone call, Siri): who came in then is sounded for after it.
   audio.addEventListener("statechange", announce);
+  audio.addEventListener("statechange", () => audio.state === "running" && letGo(mine));
   const microphone = openCallMicrophone();
   const ready = (async () => {
     const opened = microphone.then(
@@ -116,39 +135,158 @@ function openSound(): { mine: Sound; ready: Promise<void> } {
     );
     const [mic] = await Promise.all([opened, audio.audioWorklet.addModule("/call-worklet.js")]);
     if (mine.closed) return;
-    const node = new AudioWorkletNode(audio, "call-microphone", { numberOfOutputs: 0 });
-    node.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
-      const { socket } = mine;
-      if (!silent(mine) && socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < BEHIND_BYTES) socket.send(event.data);
-      pictureDue();
-    };
-    const voice = audio.createMediaStreamSource(mic);
-    voice.connect(node);
     mine.said = audio.createAnalyser();
-    voice.connect(mine.said);
     mine.speaker = new AudioWorkletNode(audio, "call-speaker", { numberOfInputs: 0, outputChannelCount: [1] });
     mine.speaker.connect(audio.destination);
     mine.heard = audio.createAnalyser();
     mine.speaker.connect(mine.heard);
-    const track = mic.getAudioTracks()[0];
-    track?.addEventListener("ended", () => {
-      if (!mine.closed) showNotice("The microphone stopped (unplugged, or taken by another app). The others can't hear you: hang up and call again.");
-    });
-    const cut = (on: boolean): void => {
-      if (mine.closed || mine.cut === on) return;
-      mine.cut = on;
-      mine.back = !on && !mine.muted;
-      if (on) showNotice(CUT);
-      else if (noticeText === CUT) noticeText = "";
-      sayMuted(mine);
-    };
-    track?.addEventListener("mute", () => cut(true));
-    track?.addEventListener("unmute", () => cut(false));
-    if (track?.muted) cut(true);
+    hearFrom(mine, mic);
   })();
   // An error is for whoever waits; one that comes after giving up is for nobody.
   ready.catch(() => undefined);
   return { mine, ready };
+}
+
+const micTrack = (mine: Sound): MediaStreamTrack | undefined => mine.mic?.getAudioTracks()[0];
+
+/** The call hears `mic` from now on, by a way of its own: one whose processor failed stays silent for good (Codex #48362). */
+function hearFrom(mine: Sound, mic: MediaStream): void {
+  mine.mic = mic;
+  mine.source?.disconnect();
+  mine.taker?.port.close();
+  const node = new AudioWorkletNode(mine.audio, "call-microphone", { numberOfOutputs: 0 });
+  mine.taker = node;
+  node.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
+    if (mine.taker !== node) return;
+    const { socket } = mine;
+    mine.cameAt = performance.now();
+    if (mine.lost && !mine.reopening && micTrack(mine)?.readyState === "live") found(mine);
+    if (!silent(mine) && socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < BEHIND_BYTES) socket.send(event.data);
+    pictureDue();
+  };
+  node.addEventListener("processorerror", () => mine.taker === node && lose(mine));
+  mine.source = mine.audio.createMediaStreamSource(mic);
+  mine.source.connect(node);
+  mine.source.connect(mine.said!);
+  mine.dueFrom = performance.now();
+  const track = micTrack(mine);
+  const cut = (on: boolean): void => {
+    if (mine.closed || mine.mic !== mic || mine.cut === on) return;
+    mine.cut = on;
+    mine.back = !on && !mine.muted;
+    if (on) showNotice(CUT);
+    else if (noticeText === CUT) noticeText = "";
+    sayMuted(mine);
+  };
+  track?.addEventListener("ended", () => mine.mic === mic && lose(mine));
+  track?.addEventListener("mute", () => cut(true));
+  track?.addEventListener("unmute", () => cut(false));
+  cut(track?.muted === true);
+}
+
+/** Longer than this without a piece of sound from an open microphone, and none comes. */
+const NOTHING_MS = 3000;
+/** Longer than this unheard is for the Hub's log; a recording or a voice message takes its time. */
+const DEAF_MS = 5000;
+const QUIET_MS = 60_000;
+
+/** One that is lost again so soon after it was opened by itself waits for a press. */
+const TRY_AGAIN_MS = 30_000;
+const LOST = "Nothing comes from your microphone, so the others can't hear you. Press the microphone button to open it again.";
+
+/**
+ * Every second: whether the call still gets my sound. Until then a dead microphone looked like one that is on (Ümit
+ * #48314). One that is lost is opened again only while the call would hear it: not over a recording, which has a copy of it,
+ * nor while the device keeps it or all sound (Codex #48362).
+ */
+function checkMicrophone(): void {
+  const mine = sound;
+  if (!mine?.source || mine.ticket === undefined || mine.reopening) return;
+  const at = performance.now();
+  if (mine.audio.state !== "running") {
+    void mine.audio.resume().catch(() => undefined);
+    mine.heldSince ??= at;
+    if (!mine.held && at - mine.heldSince > NOTHING_MS) {
+      mine.held = true;
+      sayMuted(mine);
+    }
+  } else if (micTrack(mine)?.readyState !== "live") lose(mine);
+  else if (silent(mine)) mine.dueFrom = mine.lost ? mine.dueFrom : at;
+  else if (at - Math.max(mine.cameAt, mine.dueFrom) > NOTHING_MS) lose(mine);
+  if (mine.lost && !mine.held && mine.audio.state === "running" && !mine.muted && !mine.cut && !quietFor()) {
+    // Refused, or silent all the same: it is not asked for over and over.
+    if (!mine.lostSaid && (mine.triedAt === undefined || at - mine.triedAt > TRY_AGAIN_MS)) {
+      mine.triedAt = at;
+      void reopen(mine);
+    } else if (!mine.lostSaid && at - mine.dueFrom > NOTHING_MS) {
+      mine.lostSaid = true;
+      showNotice(LOST);
+    }
+  }
+  if (!silent(mine) || mine.muted) mine.deafSince = undefined;
+  else if (mine.deafSince === undefined) mine.deafSince = at;
+  else if (mine.deafSince > 0 && at - mine.deafSince > (quietFor() ? QUIET_MS : DEAF_MS)) {
+    tellUnheard(mine, `for ${Math.round((at - mine.deafSince) / 1000)} s`);
+    // Once for each time.
+    mine.deafSince = 0;
+  }
+}
+
+/** The browser lets the call's sound on again: the microphone has a moment for its first piece. */
+function letGo(mine: Sound): void {
+  mine.heldSince = undefined;
+  mine.dueFrom = performance.now();
+  if (!mine.held) return;
+  mine.held = false;
+  if (!mine.closed) sayMuted(mine);
+}
+
+function tellUnheard(mine: Sound, what: string): void {
+  const track = micTrack(mine);
+  const why = quietFor() ?? (mine.cut ? "cut by the device" : mine.held ? "the browser holds all sound back" : mine.lost ? "nothing comes from it" : "it is back");
+  reportVoice(`nobody in the call hears the microphone, ${what}: ${why}; track ${track?.readyState}, muted ${track?.muted}, enabled ${track?.enabled}, last sound ${Math.round(performance.now() - mine.cameAt)} ms ago; audio ${mine.audio.state}; page ${document.visibilityState}, in the call's room ${!dom.callFeed.hidden}.`);
+}
+
+/** Nothing comes from the microphone any more: the others see it, and checkMicrophone opens it again. */
+function lose(mine: Sound): void {
+  if (mine.closed || mine.lost) return;
+  mine.lost = true;
+  tellUnheard(mine, "as of now");
+  sayMuted(mine);
+}
+
+/** The first piece of sound is here again. */
+function found(mine: Sound): void {
+  mine.lost = false;
+  mine.lostSaid = undefined;
+  if (noticeText === LOST) noticeText = "";
+  mine.back = !mine.muted;
+  sayMuted(mine);
+}
+
+/** The microphone afresh, in a call that goes on. It is lost until its first piece of sound comes. */
+async function reopen(mine: Sound): Promise<void> {
+  if (mine.reopening || mine.closed || !mine.taker || quietFor()) return;
+  mine.reopening = true;
+  mine.lost = true;
+  mine.lostSaid = undefined;
+  for (const track of mine.mic?.getTracks() ?? []) track.stop();
+  // Stopped, it never says that the device gave it back.
+  mine.cut = false;
+  if (noticeText === CUT) noticeText = "";
+  draw();
+  try {
+    const mic = await openCallMicrophone();
+    if (mine.closed) return stopTracks(mic);
+    hearFrom(mine, mic);
+  } catch (error) {
+    if (mine.closed) return;
+    mine.lostSaid = true;
+    showNotice(microphoneError(error).replace(/^Nothing was recorded/, "The others can't hear you"));
+  } finally {
+    mine.reopening = undefined;
+    if (!mine.closed) sayMuted(mine);
+  }
 }
 
 function stopTracks(stream: MediaStream): void {
@@ -713,7 +851,7 @@ function setMuted(muted: boolean): void {
   sayMuted(sound);
 }
 
-const silent = (mine: Sound): boolean => mine.muted || mine.cut || quietFor() !== undefined;
+const silent = (mine: Sound): boolean => mine.muted || mine.cut || mine.lost || mine.held || quietFor() !== undefined;
 onQuiet(() => sound && sayMuted(sound));
 
 const CUT = "Your device has turned your microphone off for now. The others can't hear you until it's back.";
@@ -728,6 +866,16 @@ function sayMuted(mine: Sound): void {
   for (const track of mine.mic?.getAudioTracks() ?? []) track.enabled = !mine.muted && quietFor() === undefined;
   if (mine.socket?.readyState === WebSocket.OPEN) mine.socket.send(JSON.stringify({ type: "muted", muted }));
   draw();
+}
+
+/** Whether a press on its button brings my microphone back: the device keeps it off, or it sends nothing. */
+const recoverable = (mine: Sound): boolean => !quietFor() && (mine.cut || mine.held || (mine.lost && !mine.muted));
+function pressMicrophone(): void {
+  if (!sound) return;
+  // A press may let sound on where the page alone may not.
+  if (sound.audio.state !== "running") void sound.audio.resume().catch(() => undefined);
+  if (!recoverable(sound)) setMuted(!sound.muted);
+  else if (!sound.held) void reopen(sound);
 }
 
 /** Frame "call" from the Hub: my call and who is calling me, as they are now. */
@@ -886,12 +1034,15 @@ const clock = (since: number | undefined): string => {
 setInterval(() => {
   if (now.call) for (const el of document.querySelectorAll(".call-time")) el.textContent = clock(now.call.since);
   tickRunning();
+  checkMicrophone();
 }, 1000);
 
 /** Why the call hears nothing of me now, whatever I chose. */
 function deafNote(): string | undefined {
   if (sound?.cut) return "Your device keeps your microphone off: nobody hears you";
+  if (sound?.held) return "Your device holds the call's sound back: nobody hears you";
   const why = quietFor();
+  if (sound?.lost && !sound.muted && !why) return sound.reopening ? "Your microphone is being opened again" : "Nothing comes from your microphone: nobody hears you";
   return why && (why === "record" ? "The call can't hear you while you record" : "The call can't hear you while this plays");
 }
 
@@ -902,8 +1053,9 @@ function drawMute(button: HTMLButtonElement): void {
   button.hidden = sound?.ticket === undefined;
   setIcon(button, muted ? "mic-off" : "mic");
   button.classList.toggle("on", muted);
-  button.disabled = deaf !== undefined;
-  button.title = deaf ?? (muted ? "Your microphone is off: turn it on" : "Turn your microphone off");
+  const again = sound !== undefined && recoverable(sound) && !sound.reopening;
+  button.disabled = deaf !== undefined && !again;
+  button.title = again ? `${deaf}. Press to open it again` : deaf ?? (muted ? "Your microphone is off: turn it on" : "Turn your microphone off");
   button.setAttribute("aria-label", button.title);
   button.setAttribute("aria-pressed", String(muted));
 }
@@ -966,7 +1118,7 @@ function callControls(): HTMLElement[] {
   behind.hidden = camera.hidden;
   const screen = control("call-control call-share", pressScreen, "Share screen");
   drawScreen(screen);
-  const mute = control("call-control", () => setMuted(!sound?.muted), "Mic");
+  const mute = control("call-control", pressMicrophone, "Mic");
   drawMute(mute);
   const end = control("call-control call-end", hangUp, "Hang up");
   setIcon(end, "phone-off");
@@ -980,7 +1132,8 @@ function rowOf(at: MyCall): RowParts {
   const people = at.people.filter((p) => p.id !== page.me).map((p) => `@${participantDisplayName(p.id)}`);
   const words = at.room ? `In a call: ${at.room.name}` : people.length > 0 ? `In a call with ${nameList(people)}` : `Calling ${nameList(at.ringing.map((id) => `@${participantDisplayName(id)}`))}…`;
   const [camera, , screen, mute, end] = callControls() as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
-  return { words, time: h("span", "call-time", clock(at.since)), back: () => showFeed(at), buttons: [...(showing().includes("camera") ? [camera] : []), ...(showing().includes("screen") ? [screen] : []), mute, end] };
+  const deaf = deafNote() && (sound?.cut || sound?.held || (sound?.lost && !quietFor()) ? "Nobody hears you" : "The call can't hear you now");
+  return { words, ...(deaf ? { deaf } : {}), time: h("span", "call-time", clock(at.since)), back: () => showFeed(at), buttons: [...(showing().includes("camera") ? [camera] : []), ...(showing().includes("screen") ? [screen] : []), mute, end] };
 }
 
 /** On a phone, whose own picture is too small for them (styles.css). */
@@ -1147,5 +1300,5 @@ export function draw(): void {
 
 setIcon(dom.callHangup, "phone-off");
 dom.callHangup.addEventListener("click", hangUp);
-dom.callMute.addEventListener("click", () => setMuted(!sound?.muted));
+dom.callMute.addEventListener("click", pressMicrophone);
 dom.callCamera.addEventListener("click", pressCamera);

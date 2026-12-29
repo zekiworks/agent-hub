@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **In a call, a microphone that stops sending is noticed and opened again.** Safari could end it or hold it back during a
+  call: the button then did nothing, and nobody heard you. Now the page opens it again by itself, or when you press the
+  microphone button. In another room, the row at the top says "Nobody hears you" until it is back.
 - **During a call, other rooms are free of it.** There a thin light row at the very top says "In a call: #room" and how long it
   has run; a click leads back to the call. The microphone and Hang up are in it too, and your camera goes on.
 - **The New thread window is clearer.** An error about a sub-thread stayed in red after you had chosen "A new thread" again.

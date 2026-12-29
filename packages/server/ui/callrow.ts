@@ -8,6 +8,8 @@ import { icon } from "./icons";
 export interface RowParts {
   /** "In a call: #launch", "In a call with @umit". */
   words: string;
+  /** That the others do not hear me, whatever I chose: the call's own view, which says why, is not here (Ümit #48314). */
+  deaf?: string;
   time: HTMLElement;
   back: () => void;
   buttons: HTMLElement[];
@@ -25,7 +27,7 @@ export function drawCallRow(parts: RowParts | undefined): void {
   dom.callAway.hidden = !parts;
   dom.app.classList.toggle("call-is-away", !!parts);
   back = parts?.back;
-  button.replaceChildren(...(parts ? [icon("phone"), h("span", "call-away-words", parts.words), parts.time] : []));
+  button.replaceChildren(...(parts ? [icon("phone"), ...(parts.deaf ? [h("span", "call-away-deaf", parts.deaf)] : []), h("span", "call-away-words", parts.words), parts.time] : []));
   button.title = parts ? "Back to the call" : "";
   buttons.replaceChildren(...(parts?.buttons ?? []));
 }
