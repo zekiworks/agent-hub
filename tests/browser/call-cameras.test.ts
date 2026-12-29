@@ -175,6 +175,8 @@ async function open(person: string, { phone = 0, refused = "" } = {}): Promise<S
 }
 
 const bar = (who: Someone) => who.page.locator(".call-bar");
+/** The row at the top while the call's room is not in view: a press on it leads back. */
+const row = (who: Someone) => who.page.locator("#call-away").getByRole("button", { name: /^In a call/ });
 const button = (who: Someone, name: string) => who.page.getByRole("button", { name, exact: true }).locator("visible=true").first();
 /** The picture of `name` at `who`'s, once there is one. */
 const picture = (who: Someone, name: string) => who.page.locator(`.call-picture:not(.blank):has(> figcaption:text-is("${name}"))`);
@@ -660,14 +662,14 @@ cameraTest(
     expect(await feed(can).getByRole("button", { name: "Full screen" }).count()).toBe(0);
     await shot(can, "audio-feed");
 
-    // Joined from a phone's list, the call is in front, in its room. Back on the list, its line leads there again.
+    // Joined from a phone's list, the call is in front, in its room. Back on the list, the row at the top leads there again.
     for (const who of [umit, zarife, eda]) {
       await feed(who).getByText("Call in #launch-planning").waitFor({ timeout: 5000 });
       await who.page.locator("#back-btn").tap();
       await feed(who).waitFor({ state: "hidden", timeout: 5000 });
-      await button(who, "Show").tap();
+      await row(who).tap();
       await feed(who).getByText("Call in #launch-planning").waitFor({ timeout: 5000 });
-      expect([await bar(who).count(), await who.page.getByRole("button", { name: "Show", exact: true }).locator("visible=true").count()]).toEqual([0, 0]);
+      expect([await bar(who).count(), await row(who).filter({ visible: true }).count()]).toEqual([0, 0]);
     }
     expect(await umit.page.evaluate(() => location.hash)).toBe(`#/c/${room}`);
     // One red button on a phone, the call's own, not the room's right above it (Ümit #42912).
@@ -729,11 +731,11 @@ cameraTest(
     });
     await until(async () => (await eda.page.locator(".call-picture").first().evaluate((el) => (el as HTMLElement).offsetHeight)) > 60, "the pictures again");
 
-    // From the list into the Workspace: Show brings the call in front of both.
+    // From the list into the Workspace: the row brings the call in front of both.
     await umit.page.locator("#back-btn").tap();
     await umit.page.locator('#ws-rail [data-ext]').first().tap();
     await umit.page.locator("#pane").waitFor({ timeout: 5000 });
-    await button(umit, "Show").tap();
+    await row(umit).tap();
     await feed(umit).getByRole("button", { name: "Full screen" }).tap({ trial: true, timeout: 5000 });
     expect([await umit.page.locator("#pane").isVisible(), await bar(umit).count()]).toEqual([false, 0]);
 
@@ -745,10 +747,10 @@ cameraTest(
     await agents.getByRole("button", { name: "Cancel" }).click({ timeout: 5000 });
     await button(can, "Leave full screen").click();
 
-    // Another conversation: still there, smaller, and the room's own thread of the call opens under it.
-    const tall = await feed(can).evaluate((el) => (el as HTMLElement).offsetHeight);
+    // Another conversation: only the row at the top (Can #47837).
     await can.page.goto(`${hub.url}/#/c/all`);
-    await until(async () => (await feed(can).evaluate((el) => (el as HTMLElement).offsetHeight)) < tall - 40, "the smaller feed");
+    await can.page.locator("#call-away").waitFor({ timeout: 5000 });
+    expect(await feed(can).isVisible()).toBe(false);
     await shot(can, "elsewhere");
   },
   120_000,

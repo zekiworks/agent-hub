@@ -12,10 +12,11 @@ import { chooseVoice } from "./agentvoice";
 import { ApiError, postJson, SESSION_KEY } from "./api";
 import { backdropButton } from "./backdrop";
 import { drawFeed, drawTalking, feedShown, wordsShown } from "./callfeed";
+import { drawCallRow, type RowParts } from "./callrow";
 import { cameraNote, drawCamera, drawScreen, flipButtons, followCameras, pictures, pressCamera, pressScreen, seenByNote, showing } from "./cameras";
 import { drawWhisperHint } from "./composer";
 import { askChoice } from "./dialogs";
-import { barSmall, dom, HANDHELD, PHONE, roomBehind } from "./dom";
+import { barSmall, dom, HANDHELD, paneCovers, PHONE, roomBehind } from "./dom";
 import { errorText, nameList } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
@@ -25,9 +26,9 @@ import { pictureDue } from "./pace";
 import { closePane } from "./pane";
 import { setPhoneList } from "./phones";
 import { callHere, onQuiet, quietFor } from "./quiet";
-import { navigate, threadHash } from "./routing";
+import { navigate, threadHash, viewHash } from "./routing";
 import { pictureCall, showPictureButton } from "./showpicture";
-import { conversationTitle, dmWith, participantDisplayName, state as page } from "./state";
+import { conversationTitle, dmWith, participantDisplayName, state as page, type View } from "./state";
 import { microphoneError, openCallMicrophone, recordingNow, releaseCallMicrophone } from "./voice";
 
 /** This page, among all of mine: the Hub gives a call's sound to one of them. */
@@ -515,11 +516,14 @@ export function drawRoomCall(): void {
   const withPerson = person !== undefined && !now.call?.room && (now.call?.people.some((p) => p.id === person) || now.call?.ringing.includes(person)) === true;
   const mine = withPerson || (inRoom && now.call?.room?.id === conv.id);
   const running = inRoom && !mine ? now.rooms?.find((r) => r.id === conv.id) : undefined;
-  // On a phone the call's own red button is enough (Ümit #42912). In a call, another room's does nothing (Ümit #43720).
-  dom.convCall.hidden = (!inRoom && person === undefined) || (mine ? PHONE.matches : now.call !== undefined);
+  // On a phone the call's own red button is enough (Ümit #42912).
+  dom.convCall.hidden = (!inRoom && person === undefined) || (mine && PHONE.matches);
+  // In a call, another room's is grey (Can #47837): one call at a time.
+  const other = !mine && now.call !== undefined;
+  button.disabled = dom.convCallWho.disabled = other;
   const does = mine ? "end" : running ? "join" : "call";
   dom.convCallWho.hidden = does !== "call" || !inRoom;
-  if (dom.convCall.hidden || dom.convCallWho.hidden) closeWho();
+  if (dom.convCall.hidden || dom.convCallWho.hidden || other) closeWho();
   // Only when it becomes another one: a press on it would otherwise land on nothing.
   if (button.dataset.does !== does) {
     button.dataset.does = does;
@@ -533,6 +537,10 @@ export function drawRoomCall(): void {
   const name = person && participantDisplayName(person);
   button.title = name ? (mine ? `Hang up: you leave the call with ${name}` : `Call ${name}`) : mine ? "Hang up: you leave this room's call" : running ? `A call is running here: ${listed(running.people)}. Join it` : "Call people in this room (experimental): what is said is written here";
   button.setAttribute("aria-label", name ? (mine ? `Hang up the call with ${name}` : button.title) : mine ? "Hang up this room's call" : running ? "Join the call in this room" : "Call people in this room");
+  if (other) {
+    button.title = "You are in a call. Hang up first to start or join another one";
+    button.setAttribute("aria-label", `${running ? "Join" : "Call"}: you are in another call`);
+  }
   dom.convInCall.hidden = running === undefined;
   dom.convInCall.textContent = dom.convInCall.title = running ? `${listed(running.people)} ${running.people.length === 1 ? "is" : "are"} in a call.${heardBy(running.listening)}` : "";
   fitCall();
@@ -642,28 +650,40 @@ let drawnAt = "";
 let leftThread: number | undefined;
 /** For the header of what is open now (render.ts): the feed knows at once whether that is the call's own room. */
 export function drawCallHere(): void {
-  const at = `${page.view.kind === "conversation" ? page.view.id : ""} ${page.thread ?? ""}`;
+  const at = `${viewHash(page.view)} ${page.thread ?? ""}`;
   if (at === drawnAt || sound?.ticket === undefined) return drawRoomCall();
   drawnAt = at;
   draw();
 }
 
 /**
- * From another conversation back to the one of the call `at`: its room, at the call's thread if I left it open there, or
- * the messages of its two people (Ümit #43666). Undefined in it.
+ * Where the call `at` is: its room, or the messages with its one other person, in it or still rung, before the first
+ * message too. A call of several people that is no room's has no place of its own: it is wherever I am.
+ */
+function placeOf(at: MyCall): View | undefined {
+  if (at.room) return { kind: "conversation", id: at.room.id };
+  const others = new Set([...at.people.map((p) => p.id), ...at.ringing].filter((id) => id !== page.me));
+  const [person] = others;
+  if (person === undefined || others.size > 1) return undefined;
+  const dm = dmWith(person);
+  return dm ? { kind: "conversation", id: dm.id } : { kind: "draft", to: [person] };
+}
+
+/**
+ * From another conversation back to the one of the call `at`, at the call's thread if I left it open there (Ümit #43666).
+ * Undefined in it.
  */
 function wayBack(at: MyCall): (() => void) | undefined {
-  const rest = at.people.filter((p) => p.id !== page.me);
-  const id = at.room?.id ?? (rest.length === 1 ? dmWith(rest[0]!.id)?.id : undefined);
-  if (id === undefined) return undefined;
+  const place = placeOf(at);
+  if (!place) return undefined;
   const { thread } = at;
-  if (page.view.kind === "conversation" && page.view.id === id) {
+  if (viewHash(place) === viewHash(page.view)) {
     leftThread = page.thread === thread ? thread : undefined;
     return undefined;
   }
   return () => {
-    if (thread !== undefined && leftThread === thread) location.hash = threadHash(id, thread);
-    else navigate({ kind: "conversation", id });
+    if (place.kind === "conversation" && thread !== undefined && leftThread === thread) location.hash = threadHash(place.id, thread);
+    else navigate(place);
   };
 }
 
@@ -846,12 +866,12 @@ new IntersectionObserver((entries) => {
 }).observe(dom.callHangup);
 
 /** "With Umit, Zarife", "Calling Umit…", and what is particular about it. */
-function describe(at: MyCall, titled?: "here" | "elsewhere"): string {
+function describe(at: MyCall, titled = false): string {
   const people = at.people.filter((p) => p.id !== page.me).map((p) => `${participantDisplayName(p.id)}${p.muted ? " (muted)" : ""}`);
   const parts = [people.length > 0 ? `With ${nameList(people)}` : "", at.ringing.length > 0 ? `Calling ${others(at.ringing)}…` : ""];
   // The feed has the room in its title, and room to say what becomes of the words (Ümit #42912).
   if (at.room && !titled) parts.push(at.room.name);
-  if (at.room?.written && titled) parts.push(`What you say is saved ${titled === "elsewhere" ? "there" : "here"} as text`);
+  if (at.room?.written && titled) parts.push("What you say is saved here as text");
   return parts.filter(Boolean).join(" · ");
 }
 
@@ -898,7 +918,7 @@ function control(className: string, act: () => void, word?: string): HTMLButtonE
 }
 
 /** What the call is, its time, and "Move here" when another page of mine carries it. */
-function lineOf(at: MyCall, titled?: "here" | "elsewhere"): HTMLElement[] {
+function lineOf(at: MyCall, titled = false): HTMLElement[] {
   const parts: HTMLElement[] = [h("span", "call-with", describe(at, titled)), h("span", "call-time", clock(at.since))];
   if (at.room?.written) {
     const ear = control("link-btn call-ears", changeListening);
@@ -919,13 +939,6 @@ function lineOf(at: MyCall, titled?: "here" | "elsewhere"): HTMLElement[] {
     move.textContent = "Move here";
     move.title = "The call is on another page or device of yours: take its sound over here";
     parts.push(move);
-  }
-  // On a phone's list, or behind its Workspace.
-  if (sound?.ticket !== undefined && !titled && !feedShown()) {
-    const show = control("link-btn", () => showFeed(at));
-    show.textContent = "Show";
-    show.title = "Open the call in the main pane";
-    parts.push(show);
   }
   const seen = titled ? seenByNote(at.listening ?? []) : "";
   if (seen) {
@@ -962,6 +975,14 @@ function callControls(): HTMLElement[] {
   return [camera, behind, screen, mute, end];
 }
 
+/** The call at the top of the page, while its room is not in view. */
+function rowOf(at: MyCall): RowParts {
+  const people = at.people.filter((p) => p.id !== page.me).map((p) => `@${participantDisplayName(p.id)}`);
+  const words = at.room ? `In a call: ${at.room.name}` : people.length > 0 ? `In a call with ${nameList(people)}` : `Calling ${nameList(at.ringing.map((id) => `@${participantDisplayName(id)}`))}…`;
+  const [camera, , screen, mute, end] = callControls() as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
+  return { words, time: h("span", "call-time", clock(at.since)), back: () => showFeed(at), buttons: [...(showing().includes("camera") ? [camera] : []), ...(showing().includes("screen") ? [screen] : []), mute, end] };
+}
+
 /** On a phone, whose own picture is too small for them (styles.css). */
 function amongButtons(button: HTMLButtonElement): HTMLButtonElement {
   button.dataset.word = "Flip";
@@ -990,12 +1011,11 @@ function ringCard(ring: IncomingRing): HTMLElement {
   return card;
 }
 
-/** On a phone, from the list or its Workspace to the main pane, where the feed is: the call's room, or the messages with its person. */
+/** To where the call is, in front of a phone's list and of a Workspace that covers it. */
 function showFeed(at: MyCall): void {
-  const person = at.people.find((p) => p.id !== page.me)?.id ?? at.ringing[0];
-  const id = at.room?.id ?? (person && dmWith(person)?.id);
-  if (!dom.pane.hidden) closePane();
-  if (id) navigate({ kind: "conversation", id });
+  const back = wayBack(at);
+  if (!dom.pane.hidden && paneCovers()) closePane();
+  back?.();
   setPhoneList(false);
 }
 
@@ -1015,11 +1035,8 @@ function ofMyCall(message: Message): boolean {
 }
 hooks.callFrom = (view) => {
   if (!now.call || sound?.ticket === undefined) return undefined;
-  const { room, people } = now.call;
-  if (room) return view.kind === "conversation" && view.id === room.id ? "here" : "elsewhere";
-  // A call between two has their direct messages for its own.
-  const members = view.kind === "conversation" ? (page.conversations.get(view.id)?.members ?? []) : [page.me, ...view.to];
-  return members.length === 2 && members.every((id) => id === page.me || people.some((p) => p.id === id)) ? "here" : "elsewhere";
+  const place = placeOf(now.call);
+  return place && viewHash(place) === viewHash(view) ? "here" : "elsewhere";
 };
 hooks.shownInCall = (message) => {
   if (now.call?.thread === undefined || sound?.ticket === undefined) return false;
@@ -1066,11 +1083,13 @@ let drawn = "";
 export function draw(): void {
   const at = now.call;
   const mine = at !== undefined && sound?.ticket !== undefined;
-  if (mine) dom.callFeed.hidden = false;
+  const open = mine ? wayBack(at) : undefined;
+  // In its own room only (Can #43609).
+  if (mine) dom.callFeed.hidden = open !== undefined;
   if (mine && !sound!.brought) {
     sound!.brought = true;
-    // Called, joined or moved here from a phone's list: to the main pane, where the call is.
-    if (PHONE.matches && roomBehind() === "list") showFeed(at);
+    // Called, joined or moved here from another room or a phone's list: to where the call is.
+    if (open || (PHONE.matches && roomBehind() === "list")) showFeed(at);
   }
   followCameras(sound?.ticket !== undefined ? sound : undefined, at?.people ?? []);
   drawWhisperHint();
@@ -1082,19 +1101,18 @@ export function draw(): void {
   drawRoomCall();
   for (const button of dom.peopleList.querySelectorAll<HTMLButtonElement>(".call-btn")) drawButton(button);
 
-  const elsewhere = at?.room !== undefined && !(page.view.kind === "conversation" && page.view.id === at.room.id);
-  const bar = at !== undefined && !headingSeen && !(mine && feedShown());
-  const open = mine ? wayBack(at) : undefined;
+  const away = mine && !feedShown();
+  // It is on another page or device of mine.
+  const bar = at !== undefined && !mine && !headingSeen;
   // Drawn only when something on them changed: a press between two drawings would otherwise land on nothing.
-  const next = JSON.stringify([now, noticeText, bar, sound?.muted, sound?.ticket, busy, showing(), cameraNote(), pictures.childElementCount, elsewhere, open !== undefined, sound?.heard !== undefined, words, sound && deafNote()]);
+  const next = JSON.stringify([now, noticeText, bar, sound?.muted, sound?.ticket, busy, showing(), cameraNote(), pictures.childElementCount, away, open !== undefined, sound?.heard !== undefined, words, sound && deafNote()]);
   if (next === drawn) return;
   drawn = next;
   drawFeed(
     mine
       ? {
           ...(at.room ? { room: at.room.name } : {}),
-          ...(open ? { open } : {}),
-          line: lineOf(at, elsewhere ? "elsewhere" : "here"),
+          line: lineOf(at, true),
           people: at.people.map((p) => ({ entry: p.entry, name: participantDisplayName(p.id), ...(p.id === page.me ? { me: true as const } : {}) })),
           agents: (at.listening ?? []).map((id) => ({ name: participantDisplayName(id), doing: at.speaking === id ? "talking" : at.thinking?.includes(id) ? "thinking" : "listening" })),
           pictures,
@@ -1102,10 +1120,11 @@ export function draw(): void {
           buttons: [...flipButtons().map(amongButtons), ...callControls()],
           heard: sound?.heard,
           said: sound?.said,
-          elsewhere,
+          elsewhere: open !== undefined,
         }
       : undefined
   );
+  drawCallRow(away ? rowOf(at) : undefined);
   if (mine) hooks.inCall();
   const shown: HTMLElement[] = now.rings.map(ringCard);
   if (noticeText) {

@@ -142,10 +142,12 @@ browserTest("while a call runs, whoever is not in it sees Join with its time, wh
     await can.page.locator("#call-line", { hasText: "With umit" }).waitFor({ timeout: 10_000 });
     await can.page.getByRole("button", { name: "Hang up this room's call" }).click({ trial: true, timeout: 5000 });
     await umit.page.locator("#conv-call").waitFor({ state: "hidden", timeout: 5000 });
-    // In another room it could do nothing, and is not there; back in the call's room it is.
+    // In another room it is grey (Can #47837); back in the call's room it is the red one.
     await can.page.evaluate((id) => void (location.hash = `#/c/${id}`), quiet);
     await can.page.getByText("no call here").first().waitFor({ timeout: 5000 });
-    await can.page.locator("#conv-call").waitFor({ state: "hidden", timeout: 5000 });
+    const grey = can.page.getByRole("button", { name: "Call: you are in another call" });
+    await grey.waitFor({ timeout: 5000 });
+    expect([await grey.isDisabled(), await can.page.locator("#conv-call-who").isDisabled(), await background(grey) === GREEN]).toEqual([true, true, false]);
     await can.page.evaluate((id) => void (location.hash = `#/c/${id}`), room);
     await can.page.getByRole("button", { name: "Hang up this room's call" }).waitFor({ timeout: 5000 });
 
@@ -208,7 +210,7 @@ browserTest("on a phone Call is green in a bar of one line: the word where the r
   }
 }, 40_000);
 
-browserTest("direct messages with a person have Call, without an arrow; in that call it hangs up, in another it is not there, and an agent's have none (Ümit #43770)", async () => {
+browserTest("direct messages with a person have Call, without an arrow; in that call it hangs up, during another it is grey, and an agent's have none (Ümit #43770)", async () => {
   const dm = async (to: string) => (await post(hub, "/api/messages", "can", { from: "can", to, text: `hello ${to}` })).message.conversationId as string;
   const [withUmit, withZeki] = [await dm("umit"), await dm("zeki")];
   const can = await open("can", withUmit);
@@ -237,13 +239,16 @@ browserTest("direct messages with a person have Call, without an arrow; in that 
     await can.page.locator("#call-line", { hasText: "With umit" }).waitFor({ timeout: 10_000 });
     await umit.page.locator("#call-feed").getByRole("button", { name: "Hang up" }).waitFor({ timeout: 5000 });
     expect(await umit.page.locator("#conv-call").isVisible()).toBe(false);
-    for (const hash of [`#/c/${room}`, `#/c/${withZeki}`]) {
-      await go(hash);
-      await top.waitFor({ state: "hidden", timeout: 5000 });
-    }
+    // Grey elsewhere (Can #47837), and an agent has none as ever.
+    const grey = can.page.getByRole("button", { name: "Call: you are in another call" });
+    await go(`#/c/${room}`);
+    await grey.waitFor({ timeout: 5000 });
+    expect(await grey.isDisabled()).toBe(true);
+    await go(`#/c/${withZeki}`);
+    await top.waitFor({ state: "hidden", timeout: 5000 });
     await can.page.locator("#people-list .side-item", { hasText: "zarife" }).click();
     await can.page.locator("#conv-title", { hasText: "zarife" }).waitFor({ timeout: 5000 });
-    expect(await top.isVisible()).toBe(false);
+    expect(await grey.isDisabled()).toBe(true);
     await go(`#/c/${withUmit}`);
     await end.click({ timeout: 5000 });
     await main.waitFor({ timeout: 5000 });
@@ -251,6 +256,53 @@ browserTest("direct messages with a person have Call, without an arrow; in that 
     expect([...can.errors, ...umit.errors]).toEqual([]);
   } finally {
     for (const one of [can, umit]) await one.context.close();
+  }
+}, 60_000);
+
+browserTest("someone rung from another room: their messages open with the call, elsewhere the row says whom it calls, and a call of three without a room stays where I am (Codex #47966)", async () => {
+  const can = await open("can", room);
+  const umit = await open("umit", room, 390);
+  const zarife = await open("zarife", room);
+  const feed = (page: Page) => page.locator("#call-feed");
+  const back = (page: Page) => page.locator("#call-away .call-away-back");
+  const go = (page: Page, hash: string) => page.evaluate((to) => void (location.hash = to), hash);
+  try {
+    // No message between them yet.
+    await can.page.locator("#people-list").getByRole("button", { name: "Call zarife" }).click();
+    await feed(can.page).waitFor({ timeout: 10_000 });
+    expect(await can.page.locator("#conv-title").innerText()).toContain("zarife");
+    // From one conversation without a message to another one, and back (Codex #48024).
+    await can.page.locator("#people-list .side-item", { hasText: "umit" }).click();
+    await back(can.page).getByText("Calling @zarife…").waitFor({ timeout: 5000 });
+    expect([await feed(can.page).isVisible(), (await can.page.locator("#conv-title").innerText()).includes("umit")]).toEqual([false, true]);
+    await back(can.page).click();
+    await feed(can.page).waitFor({ timeout: 5000 });
+    await go(can.page, `#/c/${room}`);
+    await back(can.page).getByText("Calling @zarife…").waitFor({ timeout: 5000 });
+    expect(await feed(can.page).isVisible()).toBe(false);
+    await zarife.page.getByRole("alertdialog", { name: /can is calling/ }).getByRole("button", { name: "Join" }).click({ timeout: 10_000 });
+    await back(can.page).getByText("In a call with @zarife").waitFor({ timeout: 5000 });
+    expect(await feed(can.page).isVisible()).toBe(false);
+    await back(can.page).click();
+    await feed(can.page).waitFor({ timeout: 5000 });
+    expect(await can.page.locator("#conv-title").innerText()).toContain("zarife");
+    await back(can.page).waitFor({ state: "hidden", timeout: 5000 });
+
+    // A third: no conversation is the call's own, so it is in every one, and the row on a phone's list leads into the open one.
+    await can.page.locator("#people-list").getByRole("button", { name: "Bring umit into the call" }).click();
+    await umit.page.getByRole("alertdialog", { name: /can is calling/ }).getByRole("button", { name: "Join" }).tap({ timeout: 10_000 });
+    await feed(umit.page).waitFor({ timeout: 10_000 });
+    const at = await umit.page.evaluate(() => location.hash);
+    await umit.page.locator("#back-btn").tap();
+    await back(umit.page).tap({ timeout: 5000 });
+    await feed(umit.page).waitFor({ timeout: 5000 });
+    expect(await umit.page.evaluate(() => location.hash)).toBe(at);
+    await go(can.page, `#/c/${room}`);
+    await can.page.locator("#conv-title", { hasText: "decision" }).waitFor({ timeout: 5000 });
+    expect([await feed(can.page).isVisible(), await back(can.page).isVisible()]).toEqual([true, false]);
+    expect([...can.errors, ...umit.errors, ...zarife.errors]).toEqual([]);
+  } finally {
+    for (const one of [can, umit, zarife]) await one.context.close();
   }
 }, 60_000);
 

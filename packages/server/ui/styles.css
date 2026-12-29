@@ -2398,6 +2398,20 @@ button:disabled {
     row-gap: 16px;
     padding-bottom: 14px;
   }
+  /* The call's row is under the clock then, and what follows needs no room for it. */
+  @media (pointer: coarse) {
+    html .app.call-is-away {
+      --clock: max(28px, env(safe-area-inset-top));
+      padding-top: calc(var(--call-away) + var(--clock));
+    }
+    html .call-away {
+      height: calc(var(--call-away) + var(--clock));
+      padding-top: var(--clock);
+    }
+    html .app.call-is-away :is(.topbar, .tab-row) {
+      padding-top: 8px;
+    }
+  }
 }
 
 .brand {
@@ -10066,8 +10080,12 @@ mark.msg-highlight {
   font-weight: 600;
   white-space: nowrap;
 }
-.conv-call > button:hover {
+.conv-call > button:enabled:hover {
   filter: brightness(1.08);
+}
+.conv-call > button:disabled {
+  background: var(--border);
+  color: var(--muted);
 }
 .conv-call > button:focus-visible {
   outline: 2px solid currentColor;
@@ -10288,6 +10306,86 @@ mark.msg-highlight {
 .call-card.call-note {
   pointer-events: none;
 }
+/* The call I am in, at the very top while its room is not in view (callrow.ts; Can #47837): thin, a yellow that is almost
+   white. The page under it is that much shorter. */
+.app.call-is-away {
+  --call-away: 32px;
+  position: relative;
+  padding-top: var(--call-away);
+}
+.call-away {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--call-away);
+  padding: 0 10px 0 16px;
+  background: #fffbe3;
+  color: #3b3522;
+}
+.call-away-back {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+}
+.call-away-back:hover .call-away-words {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.call-away-back:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+.call-away-back .icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.call-away-words {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.call-away .call-time {
+  flex: none;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.call-away-buttons {
+  flex: none;
+  display: flex;
+  gap: 6px;
+}
+.call-away .call-control {
+  height: 26px;
+  border-color: #cfc69a;
+  background: #fff;
+  color: #3b3522;
+}
+.call-away .call-control.on {
+  background: #ffe3df;
+  color: #b3261e;
+}
+.call-away .call-control.live {
+  border-color: #2c7a55;
+  color: #2c7a55;
+}
+.call-away .call-end {
+  border-color: transparent;
+  background: #c93c37;
+  color: #fff;
+}
 /* The call in the main pane, over its messages, like a video post (callfeed.ts; Can #41257). --tall: what the pictures
    may take of the height, all rows together. */
 .call-feed {
@@ -10307,10 +10405,6 @@ mark.msg-highlight {
 .call-player[hidden] {
   display: none;
 }
-/* A room's call while another conversation is open. */
-.call-feed.elsewhere {
-  --tall: 22vh;
-}
 .call-feed-head {
   display: flex;
   flex-wrap: wrap;
@@ -10318,27 +10412,10 @@ mark.msg-highlight {
   gap: 2px 10px;
 }
 .call-feed-title {
-  padding: 0;
   overflow: hidden;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-/* The way back to the call's room (Ümit #43666). */
-.call-feed-title:enabled {
-  color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-.call-feed-title:enabled > .call-feed-in {
-  display: inline-block;
-  color: var(--text);
-  white-space: pre;
 }
 .call-feed .call-line {
   font-size: inherit;
@@ -10403,10 +10480,10 @@ button.call-words {
   gap: 8px 12px;
 }
 /* As large as the title bar's buttons at least, the word under each a part of it (Ümit #43764). */
-.call-feed:not(.as-row, .along) .call-feed-buttons > .call-control:not([hidden], .phone-only) {
+.call-feed:not(.as-row) .call-feed-buttons > .call-control:not([hidden], .phone-only) {
   display: flex;
 }
-.call-feed:not(.as-row, .along) .call-feed-buttons > .call-control {
+.call-feed:not(.as-row) .call-feed-buttons > .call-control {
   flex-direction: column;
   align-items: center;
   gap: 3px;
@@ -10418,12 +10495,12 @@ button.call-words {
   background: none;
   color: var(--text);
 }
-.call-feed:not(.as-row, .along) .call-feed-buttons > .call-control::after {
+.call-feed:not(.as-row) .call-feed-buttons > .call-control::after {
   content: attr(data-word);
   font-size: 13px;
   line-height: 16px;
 }
-.call-feed:not(.as-row, .along) .call-feed-buttons > .call-control svg {
+.call-feed:not(.as-row) .call-feed-buttons > .call-control svg {
   width: 48px;
   height: 48px;
   padding: 13px;
@@ -10431,26 +10508,26 @@ button.call-words {
   border-radius: 50%;
   background: var(--panel);
 }
-.call-feed:not(.as-row, .along) .call-feed-buttons > .call-control.on svg {
+.call-feed:not(.as-row) .call-feed-buttons > .call-control.on svg {
   background: var(--error-soft);
   color: var(--error);
 }
-.call-feed:not(.as-row, .along) .call-feed-buttons > .call-control.live svg {
+.call-feed:not(.as-row) .call-feed-buttons > .call-control.live svg {
   border-color: var(--success);
   color: var(--success);
 }
-.call-feed:not(.as-row, .along) .call-feed-buttons > .call-control.call-end svg {
+.call-feed:not(.as-row) .call-feed-buttons > .call-control.call-end svg {
   border-color: transparent;
   background: #c93c37;
   color: #fff;
 }
 /* Without room for the words. */
-.call-feed:is(.as-row, .along) .call-feed-buttons > .call-control {
+.call-feed.as-row .call-feed-buttons > .call-control {
   width: 40px;
   height: 40px;
   border-radius: 50%;
 }
-.call-feed:is(.as-row, .along) .call-feed-buttons svg {
+.call-feed.as-row .call-feed-buttons svg {
   width: 18px;
   height: 18px;
 }
@@ -10549,7 +10626,7 @@ button.call-words {
   object-fit: contain;
 }
 /* A shared screen as wide as there is, the others' cameras in one row under it (Ümit #41583). */
-.call-feed:has(.call-screen):not(.full, .elsewhere) {
+.call-feed:has(.call-screen):not(.full) {
   --tall: min(50vh, 720px);
 }
 .call-pictures.with-screen {
@@ -10697,6 +10774,14 @@ button.call-words {
   .conv-call:not([data-drop="0"]) > .conv-call-who {
     display: none;
   }
+  /* A thumb's height; pinned to what is in sight over the keyboard, as without it. */
+  .app.call-is-away {
+    --call-away: 44px;
+    position: fixed;
+  }
+  .call-away .call-control {
+    height: 36px;
+  }
   /* Under a room's own bar, whose name and buttons stay in reach. */
   .call-cards {
     top: calc(76px + env(safe-area-inset-top));
@@ -10725,16 +10810,13 @@ button.call-words {
   .call-feed-body {
     gap: 6px;
   }
-  .call-feed.elsewhere {
-    --tall: 18dvh;
-  }
   .call-control.phone-only {
     display: inline-grid;
   }
   .call-screen:last-child > .call-corner {
     --button: 56px;
   }
-  .call-feed:not(.as-row, .along) .call-feed-buttons > .phone-only {
+  .call-feed:not(.as-row) .call-feed-buttons > .phone-only {
     display: flex;
   }
   /* The place is for the others: mine is small beside theirs, or alone in one low row (Ümit #42971, #44252). */
@@ -10952,39 +11034,39 @@ button.call-words {
 /* A narrow pane, beside the Workspace: the buttons always in one line, for which their words go. */
 @media (min-width: 641px) {
   @container call (max-width: 430px) {
-    .call-feed:not(.as-row, .along) .call-feed-buttons {
+    .call-feed:not(.as-row) .call-feed-buttons {
       flex-wrap: nowrap;
       gap: 6px;
     }
-    .call-feed:not(.as-row, .along) .call-feed-buttons > .call-control {
+    .call-feed:not(.as-row) .call-feed-buttons > .call-control {
       flex: 0 1 48px;
       min-width: 40px;
       padding: 0;
     }
-    .call-feed:not(.as-row, .along) .call-feed-buttons > .call-control svg {
+    .call-feed:not(.as-row) .call-feed-buttons > .call-control svg {
       width: 100%;
       height: auto;
       aspect-ratio: 1;
       padding: 27%;
     }
-    .call-feed:not(.as-row, .along) .call-feed-buttons > .call-control::after {
+    .call-feed:not(.as-row) .call-feed-buttons > .call-control::after {
       display: none;
     }
   }
 }
 
 /* ---- Everyone in the call, small: in its row, and along in another room (Ümit #43613, #43672) ---- */
-.call-feed:is(.as-row, .along) :is(.call-wave, .call-written, .call-full, .call-nobody, .call-corner, .call-line > :not(.call-time, .call-deaf), .call-picture > .call-control) {
+.call-feed.as-row :is(.call-wave, .call-written, .call-full, .call-nobody, .call-corner, .call-line > :not(.call-time, .call-deaf), .call-picture > .call-control) {
   display: none;
 }
 /* Why the call does not hear me stands under them, as long as it is so. */
-.call-feed:is(.as-row, .along):has(.call-deaf) {
+.call-feed.as-row:has(.call-deaf) {
   padding-bottom: 24px;
 }
-.call-feed:is(.as-row, .along) > .call-feed-body {
+.call-feed.as-row > .call-feed-body {
   position: relative;
 }
-.call-feed:is(.as-row, .along) .call-deaf {
+.call-feed.as-row .call-deaf {
   position: absolute;
   top: calc(100% + 2px);
   left: 0;
@@ -10996,20 +11078,20 @@ button.call-words {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.call-feed:is(.as-row, .along) .call-tiles {
+.call-feed.as-row .call-tiles {
   display: flex;
 }
-.call-feed:is(.as-row, .along) :is(.call-player:not([hidden]), .call-pictures, .call-faces) {
+.call-feed.as-row :is(.call-player:not([hidden]), .call-pictures, .call-faces) {
   display: contents;
 }
-.call-feed:is(.as-row, .along) .call-feed-head {
+.call-feed.as-row .call-feed-head {
   min-width: 0;
 }
-.call-feed:is(.as-row, .along) .call-line {
+.call-feed.as-row .call-line {
   flex: none;
   font-size: 13px;
 }
-.call-feed:is(.as-row, .along) .call-tiles :is(.call-picture, .call-face) {
+.call-feed.as-row .call-tiles :is(.call-picture, .call-face) {
   order: var(--at);
   position: relative;
   inset: auto;
@@ -11020,26 +11102,26 @@ button.call-words {
   box-shadow: none;
   container-type: normal;
 }
-.call-feed:is(.as-row, .along) .call-picture :is(video, canvas),
-.call-feed:is(.as-row, .along) .call-face-box {
+.call-feed.as-row .call-picture :is(video, canvas),
+.call-feed.as-row .call-face-box {
   height: var(--tile);
   border-radius: 8px;
 }
-.call-feed:is(.as-row, .along) .call-picture :is(video, canvas) {
+.call-feed.as-row .call-picture :is(video, canvas) {
   background: #000;
   object-fit: cover;
 }
-.call-feed:is(.as-row, .along) .call-picture video ~ canvas {
+.call-feed.as-row .call-picture video ~ canvas {
   inset: 0 0 auto;
 }
-.call-feed:is(.as-row, .along) .call-picture > .icon {
+.call-feed.as-row .call-picture > .icon {
   inset: 0 0 auto;
   top: calc((var(--tile) - 20px) / 2);
   width: 20px;
   height: 20px;
   margin: 0 auto;
 }
-.call-feed:is(.as-row, .along) .talking::after {
+.call-feed.as-row .talking::after {
   bottom: auto;
   height: var(--tile);
 }
@@ -11115,7 +11197,7 @@ button.call-words {
 }
 /* What has no room goes: the background first, then sharing the screen. */
 @container call (max-width: 560px) {
-  .call-feed:is(.as-row, .along) .call-feed-buttons > :is(.phone-only, .call-behind) {
+  .call-feed.as-row .call-feed-buttons > :is(.phone-only, .call-behind) {
     display: none;
   }
 }
@@ -11133,60 +11215,6 @@ button.call-words {
   }
 }
 
-/* Along in another room: name and time beside the buttons, everyone with their name under them. */
-.call-feed.along {
-  --tile: 44px;
-}
-.call-feed.along > .call-feed-body {
-  container: call / inline-size;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-}
-.call-feed.along .call-feed-head {
-  display: grid;
-  justify-items: start;
-}
-.call-feed.along .call-feed-title {
-  max-width: 100%;
-}
-.call-feed.along .call-feed-buttons {
-  grid-area: 1 / 2;
-}
-.call-feed.along .call-feed-buttons > .phone-only {
-  display: none;
-}
-.call-feed.along .call-tiles {
-  grid-column: 1 / -1;
-  gap: 8px;
-  overflow-x: auto;
-}
-.call-feed.along .call-tiles :is(.call-picture, .call-face) {
-  width: 66px;
-  height: auto;
-}
-.call-feed.along .call-tiles :is(.call-mine, .call-me) {
-  order: -1;
-}
-.call-feed.along .call-face {
-  display: block;
-}
-.call-feed.along .call-face b,
-.call-feed.along .call-more {
-  display: none;
-}
-.call-feed.along :is(figcaption, .call-face-name) {
-  position: static;
-  display: block;
-  max-width: none;
-  padding: 2px 0 0;
-  overflow: hidden;
-  background: none;
-  color: var(--muted);
-  font-size: 12px;
-  text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 @media (max-width: 640px) {
   .call-strip {
     height: 32px;
@@ -11220,7 +11248,7 @@ button.call-words {
   .call-feed.as-row .call-feed-title {
     height: 40px;
   }
-  .call-feed:is(.as-row, .along) .call-feed-buttons > .call-control {
+  .call-feed.as-row .call-feed-buttons > .call-control {
     width: 44px;
     height: 44px;
   }
@@ -11228,7 +11256,7 @@ button.call-words {
     gap: 6px;
   }
   /* One line of them at 320 px. */
-  .call-feed:not(.as-row, .along) .call-feed-buttons > .call-control::after {
+  .call-feed:not(.as-row) .call-feed-buttons > .call-control::after {
     font-size: 12px;
   }
 }
