@@ -1,7 +1,7 @@
 // Overlapping Qwen/Grok installs record the person's real config, writers taking over a stale lock never overlap, and a
 // person's own files beside the config survive install and uninstall while a killed install's leftovers do not.
 import { afterEach, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
@@ -21,7 +21,7 @@ function folder(prefix: string): string {
 }
 
 /** Runs `agent-bus <args>` with `home` as HOME, optionally under `wrap` (a command prefix such as strace). */
-async function agentBus(home: string, args: string[], wrap: string[] = []): Promise<{ code: number; output: string }> {
+async function agentBus(home: string, args: string[], wrap: string[] = []) {
   const { GROK_HOME: _g, XDG_CONFIG_HOME: _x, ...env } = process.env;
   const child = Bun.spawn([...wrap, process.execPath, "run", "packages/cli/src/bin.ts", ...args], {
     cwd: repo,
@@ -31,7 +31,7 @@ async function agentBus(home: string, args: string[], wrap: string[] = []): Prom
     stderr: "pipe",
   });
   const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
-  return { code, output: stdout + stderr };
+  return { code, signal: child.signalCode, output: stdout + stderr };
 }
 
 async function mustRun(home: string, ...args: string[]): Promise<void> {
@@ -109,31 +109,41 @@ test("writers released together over a lock left by a finished run take turns, s
   expect(bad).toEqual([]);
 }, 60_000);
 
-const strace = Bun.which("strace");
-
-/**
- * Runs `agent-bus <args>` SIGKILLed at its rename(2) onto `file` (strace fault injection). Which of the process's
- * renames that is comes from a dry run in a copy of `home`; returns the killed run's exit code.
- */
-async function killedAtRenameOnto(home: string, file: string, args: string[]): Promise<number> {
+// Locate the config swap in a dry run. strace counts each syscall separately per thread;
+// renameat and renameat2 may name the destination relative to a directory fd (-yy).
+async function interruptReplacement(home: string, file: string, args: string[]): Promise<void> {
   const dry = folder("killed-install-dry-");
   cpSync(home, dry, { recursive: true });
-  const log = join(dry, "renames.log");
-  await agentBus(dry, args, [strace!, "-f", "-qq", "-o", log, "-e", "trace=rename"]);
   const target = join(dry, relative(home, file));
+  const log = join(dry, "renames.log");
+  const trace = ["strace", "-f", "-q", "-yy", "-s", "4096", "-e", "trace=rename,renameat,renameat2", "-o", log];
+  const run = await agentBus(dry, args, trace);
+  if (run.code !== 0) throw new Error(`Dry install failed: ${run.output}`);
   const seen = new Map<string, number>();
-  let index: number | undefined;
-  // Older strace (6.8, Ubuntu 24.04 and GitHub's runners) pads the pid with spaces; newer prints one (Can #31854).
-  for (const [, tid, to] of readFileSync(log, "utf8").matchAll(/^(\d+)\s+rename\("[^"]*", "([^"]*)"/gm)) {
-    seen.set(tid!, (seen.get(tid!) ?? 0) + 1);
-    if (to === target) {
-      index = seen.get(tid!);
-      break;
+  const destination = (line: string) => {
+    const to = [...line.matchAll(/(?:<([^>]*)>, )?"([^"]*)"/g)][1];
+    return to && resolve(to[1] ?? repo, to[2]!);
+  };
+  const swaps = readFileSync(log, "utf8");
+  for (const line of swaps.split("\n")) {
+    const call = /^(\d+)\s+(rename(?:at2?)?)\(/.exec(line);
+    if (!call) continue;
+    const key = call[0];
+    const count = (seen.get(key) ?? 0) + 1;
+    seen.set(key, count);
+    if (destination(line) !== target) continue;
+    // Suppress the swap so SIGKILL takes effect with the new bytes still staged.
+    const { code, signal, output } = await agentBus(home, args, [
+      ...trace, "-e", `inject=${call[2]}:when=${count}:error=EINTR:signal=SIGKILL`,
+    ]);
+    const interrupted = readFileSync(log, "utf8");
+    // The launcher can propagate SIGKILL as a shell exit status (128 + 9).
+    if ((signal !== "SIGKILL" && code !== 137) || !interrupted.split("\n").some((line) => destination(line) === file)) {
+      throw new Error(`Did not interrupt config replacement (${code}, ${signal}): ${output}\n${interrupted}`);
     }
+    return;
   }
-  if (index === undefined) throw new Error(`agent-bus ${args.join(" ")} never renamed anything onto ${target}`);
-  const killed = await agentBus(home, args, [strace!, "-f", "-qq", "-o", "/dev/null", "-e", "trace=rename", "-e", `inject=rename:signal=SIGKILL:when=${index}`]);
-  return killed.code;
+  throw new Error(`No replacement of ${target} in ${swaps}`);
 }
 
 for (const { harness, config, before } of [
@@ -148,22 +158,48 @@ for (const { harness, config, before } of [
     const theirs = [`${file}.agent-hub-tmp-notes`, `${file}.agent-hub-tmp-2147483646`];
     for (const path of theirs) writeFileSync(path, "mine\n");
     await mustRun(home, ...installArgs(harness));
+    for (const path of theirs) expect(readFileSync(path, "utf8")).toBe("mine\n");
     await mustRun(home, "uninstall", harness);
     expect(readFileSync(file, "utf8")).toBe(before);
-    expect(theirs.filter((path) => !existsSync(path) || readFileSync(path, "utf8") !== "mine\n").map((path) => basename(path))).toEqual([]);
+    for (const path of theirs) expect(readFileSync(path, "utf8")).toBe("mine\n");
+  }, 30_000);
+
+  test(`${harness} recovery before temp creation preserves a person's copy of the original config_case236`, async () => {
+    const home = folder("interrupted-snapshot-");
+    const file = join(home, config);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, before);
+    await mustRun(home, ...installArgs(harness));
+
+    // Recreate the on-disk transaction after staging the uninstall snapshot but before creating
+    // a config temp. The person's backup matches the rollback bytes, not the writer's PID.
+    const adapter = join(home, ".agent-hub", "adapters", harness);
+    const tx = mkdtempSync(`${adapter}.agent-hub-tx-`);
+    writeFileSync(join(tx, ".agent-hub-tx"), "2147483645");
+    renameSync(adapter, join(tx, "new"));
+    writeFileSync(join(tx, "settings-before.json"), JSON.stringify({ file, existed: true, bytes: Buffer.from(before).toString("base64") }));
+    writeFileSync(file, before);
+    const backup = `${file}.agent-hub-tmp-2147483646`;
+    writeFileSync(backup, before);
+
+    await mustRun(home, ...installArgs(harness));
+    expect(readFileSync(file, "utf8")).toContain("agent-hub");
+    expect(readFileSync(backup, "utf8")).toBe(before);
+    await mustRun(home, "uninstall", harness);
+    expect(readFileSync(file, "utf8")).toBe(before);
+    expect(readFileSync(backup, "utf8")).toBe(before);
   }, 30_000);
 
   test(`an install of ${harness} killed as it replaces the config leaves nothing beside it after the next install_case236`, async () => {
-    if (!strace) {
-      console.warn("strace not found: skipping the killed-install check");
-      return;
-    }
     const home = folder("killed-install-");
     const file = join(home, config);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, before);
-    expect(await killedAtRenameOnto(home, file, installArgs(harness))).not.toBe(0);
+    await interruptReplacement(home, file, installArgs(harness));
+    expect(readFileSync(file, "utf8")).toBe(before);
     await mustRun(home, ...installArgs(harness));
+    expect(readFileSync(file, "utf8")).toContain("agent-hub");
+    expect(readdirSync(dirname(file))).toEqual([basename(file)]);
     await mustRun(home, "uninstall", harness);
     expect(readFileSync(file, "utf8")).toBe(before);
     expect(readdirSync(dirname(file))).toEqual([basename(file)]);

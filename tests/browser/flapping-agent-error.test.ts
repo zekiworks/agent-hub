@@ -37,74 +37,114 @@ browserTest("an agent whose connection keeps dropping shows a lasting error inst
   // bravo takes part in a conversation, so the Hub keeps it listed while it is disconnected.
   let bravo = await connect("bravo");
   await post(hub, "/api/messages", "carol", { from: "carol", to: "@bravo", text: "hello" });
+  // So does steady: an agent with a conversation has a button more in its row.
+  await connect("steady");
+  await post(hub, "/api/messages", "carol", { from: "carol", to: "@steady", text: "hello" });
   const { page, context, errors } = await openSite(hub);
-  await page.getByRole("button", { name: /^bravo\b.*test-host/ }).first().waitFor();
+  try {
+    const listed = (name: string) => page.locator("#agent-list").getByText(new RegExp(`\\b${name}\\b`)).first().waitFor();
+    await listed("bravo");
+    await listed("steady");
 
-  // Records each distinct look of bravo's row in the agent list: whether it shows an error (in its text or tooltip),
-  // and its colours and opacity (dimmed or bright, dot colour). Text that only says when it was last seen is ignored.
-  await page.evaluate(() => {
-    const w = window as unknown as { looks: string[] };
-    w.looks = [];
-    const look = (): string => {
-      // Its row: a button that names it and says where it runs (connectAgent's default host).
-      const row = [...document.querySelectorAll("button")].find((b) => {
-        const texts = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
-        let named = false;
-        while (texts.nextNode()) if (texts.currentNode.textContent?.trim() === "bravo") named = true;
-        return named && (b.textContent ?? "").includes("test-host");
-      });
-      if (!row) return JSON.stringify({ error: false, listed: false });
-      const words = [row, ...row.querySelectorAll("*")].map((el) => `${el.textContent} ${el.getAttribute("title") ?? ""}`).join(" ");
-      const error = /\berr|unstable|flap|reconnect|dropp/i.test(words);
-      const colours = [row, ...row.querySelectorAll("*")].map((el) => {
-        const s = getComputedStyle(el);
-        return [s.color, s.backgroundColor, s.borderColor, s.opacity, s.visibility].join(",");
-      });
-      return JSON.stringify({ error, colours });
-    };
-    const note = () => {
-      const l = look();
-      if (l !== w.looks.at(-1)) w.looks.push(l);
-    };
-    note();
-    new MutationObserver(note).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
-  });
-  const looks = () =>
-    page.evaluate(() => {
-      const w = window as unknown as { looks: string[] };
-      return w.looks.map((l) => JSON.parse(l) as { error: boolean; colours: string[] });
+    // Check the warning, not the whole presentation: an offline row may dim, a count may change, etc.
+    const monitor = await page.evaluateHandle(() => {
+      const visible = (el: Element) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+      // Let Chromium convert CSS colors (including rgba and color(srgb ...)) to sRGB.
+      const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+      const colors = new Map<string, boolean>();
+      const warningColor = (paint: string) => {
+        if (colors.has(paint)) return colors.get(paint)!;
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = "transparent";
+        ctx.fillStyle = paint;
+        ctx.fillRect(0, 0, 1, 1);
+        const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+        const warm = a! > 0 && r! >= g! && r! > b! + 60;
+        colors.set(paint, warm);
+        return warm;
+      };
+      const inspect = (name: string) => {
+        // An inline badge may directly follow the name without a word boundary.
+        const row = [...document.querySelectorAll<HTMLElement>("#agent-list li")].find((li) =>
+          li.innerText.includes(name) && visible(li)
+        );
+        if (!row) return { listed: false, warning: false, icons: 0 };
+        const elements = [row, ...row.querySelectorAll("*")].filter(visible);
+        const labels: string[] = [];
+        let warning = false;
+        let icons = 0;
+        for (const el of elements) {
+          for (const node of el.childNodes) if (node.nodeType === Node.TEXT_NODE) labels.push(node.textContent ?? "");
+          for (const attr of ["title", "aria-label", "alt"]) labels.push(el.getAttribute(attr) ?? "");
+          if (el.matches('[role="alert"]')) warning = true;
+          if (el.matches('svg, img, [role="img"]')) icons++;
+          for (const pseudo of ["::before", "::after"]) labels.push(getComputedStyle(el, pseudo).content);
+          // A red or amber status light is also a visual warning, unlike ordinary green/grey presence.
+          const style = getComputedStyle(el);
+          warning ||= [style.color, style.backgroundColor, style.fill, style.stroke].some(warningColor);
+          for (const side of ["top", "bottom", "left", "right"]) {
+            const border = `border-${side}`;
+            if (parseFloat(style.getPropertyValue(`${border}-width`)) > 0 &&
+                warningColor(style.getPropertyValue(`${border}-color`))) warning = true;
+          }
+        }
+        warning ||= /\berr|warn|unstable|flap|reconnect|disconnecting|dropp|unreliable|fail|intermittent|disrupt|trouble|problem|repeated|retry|[\u26a0\u2757\u274c\u{1f6a8}\u203c!]/iu.test(labels.join(" "));
+        return { listed: true, warning, icons };
+      };
+      const read = () => {
+        const bravo = inspect("bravo");
+        const steady = inspect("steady");
+        // An additional visible icon can convey trouble without any words. Compare to the healthy peer
+        // so the normal controls shared by all agents don't count.
+        return { listed: bravo.listed, warning: bravo.warning || bravo.icons > steady.icons, healthy: steady.listed && !steady.warning };
+      };
+      let lost = false;
+      const observe = () => {
+        const { listed, warning, healthy } = read();
+        if (!listed || !warning || !healthy) lost = true;
+      };
+      const watch = () => {
+        new MutationObserver(observe).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+      };
+      return { read, watch, lost: () => lost };
     });
+    expect(await monitor.evaluate((m) => m.read())).toEqual({ listed: true, warning: false, healthy: true });
 
-  // One drop and reconnect of bravo. A new agent joins afterwards: once the page lists it, the page has shown
-  // everything the Hub said about bravo before.
-  let witnesses = 0;
-  const flap = async () => {
-    bravo.connection.close();
-    // The Hub tells nobody outside when it has seen a socket close, so this asks it until it has.
-    while ((await connections("bravo")) > 0) await Bun.sleep(5);
-    bravo = await connect("bravo");
-    const witness = `witness${++witnesses}`;
-    await connect(witness);
-    await page.getByRole("button", { name: new RegExp(`^${witness}\\b`) }).first().waitFor();
-  };
+    // Wait for an actual offline interval, not two overlapping connections. A subsequent join is a
+    // barrier: once the viewer lists it, earlier participant broadcasts have reached the page.
+    const drop = async () => {
+      bravo.connection.close();
+      while ((await connections("bravo")) > 0) {
+        // Each request yields to the Hub, which processes the close asynchronously.
+      }
+    };
+    let witnesses = 0;
+    const sync = async () => {
+      const name = `witness${++witnesses}`;
+      await connect(name);
+      await listed(name);
+    };
 
-  // The connection keeps dropping: within a handful of drops the row shows an error.
-  let drops = 0;
-  while (drops < 6 && !(await looks()).at(-1)?.error) {
-    await flap();
-    drops++;
+    // Sustain the fault without prescribing which individual drop trips the warning.
+    for (let i = 0; i < 16; i++) {
+      await drop();
+      bravo = await connect("bravo");
+    }
+    await sync();
+    const warned = { listed: true, warning: true, healthy: true };
+    expect(await monitor.evaluate((m) => m.read())).toEqual(warned);
+    await monitor.evaluate((m) => m.watch());
+    for (let i = 0; i < 3; i++) {
+      await drop();
+      await sync();
+      expect(await monitor.evaluate((m) => m.read())).toEqual(warned);
+      bravo = await connect("bravo");
+      await sync();
+      expect(await monitor.evaluate((m) => m.read())).toEqual(warned);
+    }
+    expect(await monitor.evaluate((m) => m.lost())).toBe(false);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
   }
-  expect((await looks()).at(-1)?.error).toBe(true);
-
-  // It keeps dropping: the row keeps that one look, error included, through every drop and reconnect.
-  await page.evaluate(() => {
-    const w = window as unknown as { looks: string[] };
-    w.looks = [w.looks.at(-1)!];
-  });
-  for (let i = 0; i < 3; i++) await flap();
-  const after = await looks();
-  expect(after).toHaveLength(1);
-  expect(after[0]?.error).toBe(true);
-  expect(errors).toEqual([]);
-  await context.close();
 }, 30_000);

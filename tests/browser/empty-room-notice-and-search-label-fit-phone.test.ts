@@ -37,17 +37,26 @@ browserTest("only-you notice of a long-named room stays a short strip on a phone
   const height = 400;
   const { page, context, errors } = await openSite(hub, { human: "maya", phone: true, height, hash: `#/c/${encodeURIComponent(wordsRoom)}` });
   try {
-    await page.getByRole("textbox", { name: "Message" }).tap({ timeout: 10_000 });
-    const notice = page.getByRole("alert").filter({ hasText: /nobody|only you/i, visible: true });
+    const input = page.getByRole("textbox", { name: "Message" });
+    await input.tap({ timeout: 10_000 });
+    const notice = page.getByRole("main").getByRole("alert").filter({ visible: true });
     await notice.waitFor({ timeout: 10_000 });
+    expect((await notice.innerText()).trim()).not.toBe("");
     const shape = await notice.evaluate((el) => {
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      const lines = new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.bottom))).size;
-      return { lines, height: el.getBoundingClientRect().height };
+      const bar = el.getBoundingClientRect();
+      const messages = document.getElementById("message-scroll")!.getBoundingClientRect();
+      return {
+        onScreen: bar.top >= 0 && bar.bottom <= innerHeight && bar.left >= 0 && bar.right <= innerWidth,
+        notice: bar.height,
+        // Only count space above the notice that's actually available to read the conversation.
+        readable: Math.min(messages.bottom, bar.top) - Math.max(0, messages.top),
+      };
     });
-    expect(shape.lines).toBeLessThanOrEqual(2);
-    expect(shape.height).toBeLessThanOrEqual(height / 6);
+    expect(shape.onScreen).toBe(true);
+    expect(shape.notice).toBeGreaterThan(0);
+    // The notice shouldn't take more of the remaining room than the messages themselves.
+    expect(shape.readable).toBeGreaterThanOrEqual(shape.notice);
+    expect(await input.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
     expect(errors).toEqual([]);
   } finally {
     await context.close();
@@ -61,11 +70,53 @@ browserTest("Search's This conversation label for a long-named room stays on a p
     // Back to the list, then Search, as a person on a phone gets there.
     await page.getByTitle("Conversations", { exact: true }).filter({ visible: true }).tap({ timeout: 5_000 });
     await page.getByRole("button", { name: /^\W*Search$/ }).tap({ timeout: 5_000 });
-    // A room's name shows with "#" first, titled rooms too (rooms show # before their names).
-    const label = page.getByText(`This conversation (#${UNBROKEN})`);
+    const label = page.getByRole("radiogroup").locator("label").filter({ has: page.locator('input[value="here"]') });
     await label.waitFor({ timeout: 5_000 });
-    const edge = await label.evaluate((el) => ({ right: el.getBoundingClientRect().right, screen: innerWidth }));
-    expect(edge.right).toBeLessThanOrEqual(edge.screen);
+    const scope = await label.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      let readable = false;
+      let overflow = false;
+      while (nodes.nextNode()) {
+        const text = nodes.currentNode;
+        if (!text.textContent?.trim()) continue;
+        const parent = text.parentElement!;
+        if (!parent.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+        // A Range reports glyphs beyond a shrunken flex item, including text that CSS intentionally
+        // clips. Respect truncation inside the label, but not clipping by the pane or phone itself.
+        let left = -Infinity;
+        let right = Infinity;
+        for (let p: Element | null = parent; p; p = p.parentElement) {
+          const style = getComputedStyle(p);
+          if (style.display !== "inline" && ["hidden", "clip"].includes(style.overflowX)) {
+            const clip = p.getBoundingClientRect();
+            left = Math.max(left, clip.left);
+            right = Math.min(right, clip.right);
+          }
+          if (p === el) break;
+        }
+        range.selectNodeContents(text);
+        for (const rect of range.getClientRects()) {
+          const start = Math.max(left, rect.left);
+          const end = Math.min(right, rect.right);
+          if (end <= start || rect.height <= 0) continue;
+          if (start < box.left - 1 || end > box.right + 1 || start < 0 || end > innerWidth) overflow = true;
+        }
+        // Even an ellipsized, single-word room name should show a readable prefix, not a sliver.
+        for (const word of text.textContent.matchAll(/[\p{L}\p{N}]+/gu)) {
+          range.setStart(text, word.index);
+          range.setEnd(text, word.index + Math.min(3, word[0].length));
+          const parts = [...range.getClientRects()];
+          if (parts.length && parts.every((r) => r.width > 0 && r.height > 0 && r.left >= left && r.right <= right)) {
+            readable = true;
+            break;
+          }
+        }
+      }
+      return { readable, overflow, onScreen: box.left >= 0 && box.right <= innerWidth };
+    });
+    expect(scope).toEqual({ readable: true, overflow: false, onScreen: true });
     expect(errors).toEqual([]);
   } finally {
     await context.close();

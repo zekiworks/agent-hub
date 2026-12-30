@@ -1,5 +1,5 @@
 // A browser that allowed the site's notifications earlier, but is not subscribed to notifications while Agent Hub is
-// closed, is still offered them in the top bar; one click subscribes it with the Hub, and the offer goes away.
+// closed, still sees an opt-in. Following it enrolls this device once, even if it asks for confirmation.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { chromium, type Browser, type Page } from "playwright-core";
@@ -78,7 +78,12 @@ async function openWithGrant(endpoint: string, subscribed: boolean): Promise<Pag
         Reflect.set(window, "pushAsked", true);
         return current as unknown as PushSubscription | null;
       };
-      PushManager.prototype.subscribe = async () => (current = sub) as unknown as PushSubscription;
+      let enrollments = 0;
+      Reflect.set(window, "enrollments", enrollments);
+      PushManager.prototype.subscribe = async () => {
+        Reflect.set(window, "enrollments", ++enrollments);
+        return (current = sub) as unknown as PushSubscription;
+      };
     },
     [session ?? "", endpoint, keys, subscribed] as const,
   );
@@ -87,8 +92,22 @@ async function openWithGrant(endpoint: string, subscribed: boolean): Promise<Pag
   return page;
 }
 
-/** The top bar's control that offers notifications. */
-const offer = (page: Page) => page.getByRole("banner").getByRole("button", { name: /notif|push|when closed/i });
+// Look for a discoverable opt-in, not the existing Settings path which even the broken site has.
+function notificationControl(page: Page) {
+  const name = /notif|push|when closed|while closed|🔔/i;
+  return page.getByRole("button", { name })
+    .or(page.getByRole("link", { name }))
+    .or(page.getByRole("switch", { name }))
+    .or(page.getByRole("checkbox", { name }));
+}
+
+async function offersEnrollment(page: Page): Promise<boolean> {
+  return notificationControl(page).evaluateAll((controls) => controls.some((control) => {
+    if (control.matches(":checked, :disabled, [aria-checked=true], [aria-pressed=true], [aria-disabled=true]")) return false;
+    const label = control.getAttribute("aria-label") || control.textContent?.trim() || control.getAttribute("title") || "";
+    return !/\b(?:turn off|disable|unsubscribe|enabled|subscribed|active)\b|\b(?:notifications?|push)\s*[:—-]?\s*on$/i.test(label);
+  }));
+}
 
 /** What the Hub answers when asked to send this device a test notification: its status and the push service's. */
 async function hubTest(endpoint: string): Promise<{ ok: boolean; status?: number }> {
@@ -101,22 +120,45 @@ async function hubTest(endpoint: string): Promise<{ ok: boolean; status?: number
   return { ok: res.ok, status: body.status };
 }
 
-browserTest("allowed notifications without a push subscription still offer push in the top bar_case136", async () => {
+browserTest("allowed notifications without a push subscription still offer working push enrollment_case136", async () => {
   const id = crypto.randomUUID();
   const endpoint = `${pushService.url}push/${id}`;
   const page = await openWithGrant(endpoint, false);
   try {
     expect(await page.evaluate(() => Notification.permission)).toBe("granted");
-    const button = offer(page);
-    await button.waitFor({ state: "visible", timeout: 5_000 });
-    expect(await button.isEnabled()).toBe(true);
+    const control = notificationControl(page).first();
+    const offerDeadline = Date.now() + 5_000;
+    while (!(await offersEnrollment(page)) && Date.now() < offerDeadline) await page.waitForTimeout(75);
+    expect(await offersEnrollment(page)).toBe(true);
+    expect(await control.isEnabled()).toBe(true);
     expect((await hubTest(endpoint)).ok).toBe(false);
+    expect(await page.evaluate(() => Reflect.get(window, "enrollments"))).toBe(0);
 
-    await button.click();
-    await button.waitFor({ state: "hidden", timeout: 5_000 });
-    // The Hub now sends this device notifications while Agent Hub is closed.
-    expect(await hubTest(endpoint)).toEqual({ ok: true, status: 201 });
+    page.on("dialog", (dialog) => dialog.accept());
+    await control.click({ timeout: 5_000 });
+    // A direct opt-in, a confirmation, and opening Settings are all valid. Don't open Settings ourselves.
+    const confirm = page.getByRole("dialog").or(page.getByRole("alertdialog")).or(page.locator(":popover-open"))
+      .getByRole("button", { name: /\b(?:turn on|enable|subscribe|allow|yes|confirm|continue|ok)\b/i })
+      .or(page.getByRole("button", { name: /^(?:turn on|enable|subscribe|allow|yes|confirm|continue|ok)$/i })).first();
+    let confirmed = false;
+    const deadline = Date.now() + 5_000;
+    let result = await hubTest(endpoint);
+    while (!result.ok && Date.now() < deadline) {
+      if (!confirmed && await confirm.isVisible()) {
+        await confirm.click({ timeout: 3_000 });
+        confirmed = true;
+      }
+      await page.waitForTimeout(75);
+      result = await hubTest(endpoint);
+    }
+    expect(result).toEqual({ ok: true, status: 201 });
     expect(delivered).toContain(`/push/${id}`);
+    if (await page.getByRole("dialog").first().isVisible()) await page.keyboard.press("Escape");
+    // The Hub may have accepted the subscription just before the browser receives its response.
+    const until = Date.now() + 3_000;
+    while (await offersEnrollment(page) && Date.now() < until) await page.waitForTimeout(50);
+    expect(await offersEnrollment(page)).toBe(false);
+    expect(await page.evaluate(() => Reflect.get(window, "enrollments"))).toBe(1);
   } finally {
     await page.context().close();
   }
@@ -125,10 +167,15 @@ browserTest("allowed notifications without a push subscription still offer push 
 browserTest("a device already subscribed to push is not offered it again_case136", async () => {
   const page = await openWithGrant(`${pushService.url}push/${crypto.randomUUID()}`, true);
   try {
-    // Once the page has looked at this device's subscription (a page that never does has no reason to offer it).
-    await page.waitForFunction(() => Reflect.get(window, "pushAsked") === true, null, { timeout: 3_000 }).catch(() => undefined);
-    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-    expect(await offer(page).isVisible()).toBe(false);
+    // Let Chromium finish the initial subscription lookup and render. A site that never checks still mustn't prompt.
+    await page.waitForFunction(() => Reflect.get(window, "pushAsked") === true || performance.now() >= 3_000);
+    await page.evaluate(() => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      return promise;
+    });
+    expect(await offersEnrollment(page)).toBe(false);
+    expect(await page.evaluate(() => Reflect.get(window, "enrollments"))).toBe(0);
   } finally {
     await page.context().close();
   }

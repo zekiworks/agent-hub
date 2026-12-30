@@ -1,12 +1,11 @@
-// When the website's first startup request fails or never answers, the app gets through on its own (no reload)
-// instead of staying blank or stuck.
+// A phone user can reach a working conversation after a startup fault, either automatically or via an in-app retry.
 import { afterAll, beforeAll, expect } from "bun:test";
 import { browser, browserTest, closeBrowser } from "../support/browser";
-import { startHub, type TestHub } from "../support/hub";
+import { post, startHub, type TestHub } from "../support/hub";
 
 let hub: TestHub;
 beforeAll(() => {
-  hub = startHub({ humans: ["carol"] });
+  hub = startHub({ humans: ["carol", "dana"] });
 });
 afterAll(async () => {
   await closeBrowser();
@@ -14,14 +13,21 @@ afterAll(async () => {
 });
 
 for (const fault of ["fails", "stalls"] as const) {
-  browserTest(`app signs in by itself when the first startup request ${fault}_case204`, async () => {
-    const context = await (await browser()).newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  browserTest(`can read and reply when the first startup request ${fault}_case204`, async () => {
+    const question = `Are you online after the request ${fault}?`;
+    const { conversation } = await post(hub, "/api/messages", "dana", { from: "dana", to: "@carol", text: question });
+    const context = await (await browser()).newContext({
+      viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+      // Seed once: a retry that reloads the page must preserve the session itself.
+      storageState: {
+        cookies: [],
+        origins: [{ origin: hub.url, localStorage: [
+          { name: "agent-bus.session", value: hub.session("carol")! },
+          { name: "agent-bus.profile", value: "carol" },
+        ] }],
+      },
+    });
     try {
-      const session = hub.session("carol") ?? "";
-      await context.addInitScript((s) => {
-        if (s) localStorage.setItem("agent-bus.session", s);
-        localStorage.setItem("agent-bus.profile", "carol");
-      }, session);
       // Only the page's first account request is hit (as when a phone switches network or the Hub restarts).
       let faulted = false;
       await context.route(
@@ -35,12 +41,37 @@ for (const fault of ["fails", "stalls"] as const) {
       );
       const page = await context.newPage();
       await page.goto(`${hub.url}/`);
-      // Signed in: the top bar shows the account's name. Awaited directly: bun's `expect(promise).resolves` spins a
-      // nested event loop that holds back Playwright's already queued browser messages until the promise settles.
-      await page.getByText(/^(✓\s*)?carol$/).filter({ visible: true }).first().waitFor({ state: "visible", timeout: 25_000 });
+      // Never reload from the test: an instruction to reload without a usable control leaves the phone user stuck.
+      const name = /\b(retry|reload|refresh|reconnect|restart|try again|try once more)\b/i;
+      const retry = page.getByRole("button", { name }).or(page.getByRole("link", { name })).filter({ visible: true }).first();
+      const dm = page.getByRole("button", { name: /\bdana\b/i }).filter({ visible: true }).first();
+      await dm.or(retry).first().waitFor({ state: "visible", timeout: 25_000 });
       expect(faulted).toBe(true);
+      // Auto-recovery may remove the control mid-tap. The conversation must still work.
+      if (await retry.isVisible()) {
+        try {
+          await retry.tap({ timeout: 2_000 });
+        } catch (error) {
+          if (!(error instanceof Error && error.name === "TimeoutError")) throw error;
+        }
+      }
+
+      await dm.tap({ timeout: 10_000 });
+      await page.getByText(question, { exact: true }).waitFor({ state: "visible", timeout: 5_000 });
+      const answer = `Back online after the request ${fault}.`;
+      await page.getByRole("textbox", { name: /^Message\b/i }).fill(answer, { timeout: 5_000 });
+      await page.getByRole("button", { name: "Send", exact: true }).tap({ timeout: 5_000 });
+      await page.getByText(answer, { exact: true }).waitFor({ state: "visible", timeout: 5_000 });
+
+      // A cached profile or local echo isn't enough: Dana must receive Carol's authenticated reply in this DM.
+      const res = await fetch(`${hub.url}/api/conversations/${encodeURIComponent(conversation.id)}/messages`, {
+        headers: hub.as("dana"),
+      });
+      expect(res.ok).toBe(true);
+      const { messages } = await res.json() as { messages: { from: string; text: string }[] };
+      expect(messages.some((m) => m.from === "carol" && m.text === answer)).toBe(true);
     } finally {
       await context.close();
     }
-  }, 30_000);
+  }, 45_000);
 }

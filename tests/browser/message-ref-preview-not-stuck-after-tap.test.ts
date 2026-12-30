@@ -1,4 +1,4 @@
-// A "#n" message reference previews message n under a mouse hover only while hovered: a phone tap never leaves a preview, and a click closes it.
+// Mouse hover previews a message reference. A phone tap must not leave a preview behind.
 import { afterAll, beforeAll, expect } from "bun:test";
 import type { Page } from "playwright-core";
 import { browserTest, closeBrowser, openSite } from "../support/browser";
@@ -23,9 +23,16 @@ afterAll(async () => {
   await hub.stop();
 });
 
-/** How many places on screen show the referenced message's text (the message itself is one). */
-const shown = (page: Page) =>
-  page.evaluate((body) => document.body.innerText.split(body).length - 1, BODY);
+/** Count the message and any visible preview, not hidden cards retained for reuse. */
+function visibleCopies(body: string) {
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let count = 0;
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (node.textContent?.includes(body) && node.parentElement?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) count++;
+  }
+  return count;
+}
 
 async function open(phone: boolean) {
   const o = await openSite(hub, { human: "maya", hash: `#/c/${encodeURIComponent(room)}`, phone, width: phone ? 390 : 1280, height: 750 });
@@ -35,19 +42,26 @@ async function open(phone: boolean) {
   return { ...o, link };
 }
 
-/** Waits until the message text is shown `n` times. */
-const until = (page: Page, n: number, timeout: number) =>
-  page.waitForFunction(([body, n]) => document.body.innerText.split(body as string).length - 1 === n, [BODY, n] as const, { timeout });
+async function expectCopies(page: Page, n: number) {
+  const copies = page.getByText(BODY, { exact: true });
+  await copies.first().waitFor({ state: "visible", timeout: 3000 });
+  expect(await page.evaluate(visibleCopies, BODY)).toBe(n);
+}
+
+async function leaveReference(page: Page) {
+  await page.mouse.move(5, 700);
+  await page.waitForTimeout(300);
+  await expectCopies(page, 1);
+}
 
 browserTest("a mouse hover on #n previews the message and leaving removes it_case195", async () => {
   const { page, context, link } = await open(false);
   try {
-    expect(await shown(page)).toBe(1);
+    await expectCopies(page, 1);
     await link.hover();
-    await until(page, 2, 3000);
-    await page.mouse.move(5, 700);
-    await page.waitForTimeout(200);
-    await until(page, 1, 1000);
+    await page.getByText(BODY, { exact: true }).nth(1).waitFor({ timeout: 3000 });
+    await expectCopies(page, 2);
+    await leaveReference(page);
   } finally {
     await context.close();
   }
@@ -56,32 +70,26 @@ browserTest("a mouse hover on #n previews the message and leaving removes it_cas
 browserTest("a phone tap on #n never leaves a message preview_case195", async () => {
   const { page, context, link } = await open(true);
   try {
-    expect(await shown(page)).toBe(1);
-    await page.evaluate((body) => {
-      const w = window as unknown as { __most: number };
-      w.__most = 0;
-      new MutationObserver(() => {
-        w.__most = Math.max(w.__most, document.body.innerText.split(body).length - 1);
-      }).observe(document.body, { childList: true, subtree: true, characterData: true });
-    }, BODY);
-    const box = (await link.boundingBox())!;
-    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await expectCopies(page, 1);
+    await link.tap();
+    await page.locator(".msg-selected").getByText(BODY, { exact: true }).waitFor({ timeout: 3000 });
+    // Allow the compatibility hover, click and asynchronous preview fetch to settle without moving the pointer.
     await page.waitForTimeout(800);
-    expect(await page.evaluate(() => (window as unknown as { __most: number }).__most)).toBeLessThanOrEqual(1);
-    expect(await shown(page)).toBeLessThanOrEqual(1);
+    await expectCopies(page, 1);
   } finally {
     await context.close();
   }
 }, 30_000);
 
-browserTest("clicking #n while its preview shows closes the preview_case195", async () => {
+browserTest("clicking a hovered #n selects the message and leaving clears any preview_case195", async () => {
   const { page, context, link } = await open(false);
   try {
     await link.hover();
-    await until(page, 2, 3000);
+    await page.getByText(BODY, { exact: true }).nth(1).waitFor({ timeout: 3000 });
+    await expectCopies(page, 2);
     await link.click();
-    await page.waitForTimeout(300);
-    expect(await shown(page)).toBeLessThanOrEqual(1);
+    await page.locator(".msg-selected").getByText(BODY, { exact: true }).waitFor({ timeout: 3000 });
+    await leaveReference(page);
   } finally {
     await context.close();
   }

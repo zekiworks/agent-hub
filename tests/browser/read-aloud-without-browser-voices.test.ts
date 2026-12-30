@@ -1,26 +1,26 @@
 // On a phone whose browser has no suitable voice, ▶ on a message still reads it aloud, given a Hub whose host can
 // make speech.
-// The Hub's host has text-to-speech engines in their usual forms: an HTTP speech server at `ttsUrl` (LFM3-Audio's
-// POST /tts and the OpenAI-style POST /v1/audio/speech) and the `espeak-ng` program on its PATH. Both are stand-ins
-// that answer with a one-second tone and note the text they were given. The Hub runs in its own process, so the
-// stand-in program is on its PATH from the start.
-import { afterAll, beforeAll, expect } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// Give the Hub HTTP and command-line speech fixtures. Only the two messages yield sound, of different lengths.
+// Listen at the phone, not at the synthesizer: the Hub can precompute or cache audio, or use another voice.
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { browserTest, closeBrowser, openSite } from "../support/browser";
+import { closeBrowser, openSite } from "../support/browser";
 import type { TestHub } from "../support/hub";
 
-const TEXT = "Merhaba Carol, toplantı yarın saat üçte mi?";
+const SHORT = "İyi günler!";
+const LONG = "Merhaba Carol, toplantı yarın saat üçte mi?";
+const phrases = ["İyi günler", "toplantı yarın saat üçte mi"];
 
-/** One second of a 440 Hz tone, as a WAV file. */
-function tone(): Uint8Array<ArrayBuffer> {
+function tone(seconds: number): Uint8Array<ArrayBuffer> {
   const rate = 16000;
-  const buf = new ArrayBuffer(44 + rate * 2);
+  const bytes = seconds * rate * 2;
+  const buf = new ArrayBuffer(44 + bytes);
   const v = new DataView(buf);
   const ascii = (at: number, s: string) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
   ascii(0, "RIFF");
-  v.setUint32(4, 36 + rate * 2, true);
+  v.setUint32(4, 36 + bytes, true);
   ascii(8, "WAVE");
   ascii(12, "fmt ");
   v.setUint32(16, 16, true);
@@ -31,18 +31,13 @@ function tone(): Uint8Array<ArrayBuffer> {
   v.setUint16(32, 2, true);
   v.setUint16(34, 16, true);
   ascii(36, "data");
-  v.setUint32(40, rate * 2, true);
+  v.setUint32(40, bytes, true);
   const samples = new Int16Array(buf, 44);
-  for (let i = 0; i < rate; i++) samples[i] = Math.round(8000 * Math.sin((2 * Math.PI * 440 * i) / rate));
+  for (let i = 0; i < samples.length; i++) samples[i] = Math.round(8000 * Math.sin((2 * Math.PI * 440 * i) / rate));
   return new Uint8Array(buf);
 }
 
 const scratch = mkdtempSync(path.join(tmpdir(), "read-aloud-"));
-const wavPath = path.join(scratch, "tone.wav");
-const espeakLog = path.join(scratch, "espeak.log");
-/** Everything the speech engines were asked to say. */
-const httpAsked: string[] = [];
-const asked = () => [...httpAsked, readFileSync(espeakLog, "utf8")].join("\n");
 
 let speechServer: Bun.Server<undefined>;
 let hubProcess: Bun.Subprocess<"pipe", "pipe", "inherit">;
@@ -56,7 +51,8 @@ async function startHubProcess(ttsUrl: string): Promise<{ url: string; session: 
     import { rmSync } from "node:fs";
     const { startHub, post } = await import(${JSON.stringify(support)});
     const hub = startHub({ humans: ["carol", "uma"], ttsUrl: ${JSON.stringify(ttsUrl)} });
-    const sent = await post(hub, "/api/messages", "uma", { from: "uma", to: "@carol", text: ${JSON.stringify(TEXT)} });
+    await post(hub, "/api/messages", "uma", { from: "uma", to: "@carol", text: ${JSON.stringify(SHORT)} });
+    const sent = await post(hub, "/api/messages", "uma", { from: "uma", to: "@carol", text: ${JSON.stringify(LONG)} });
     const conversationId = sent.conversation?.id ?? sent.message?.conversationId ?? sent.conversationId;
     console.log(JSON.stringify({ url: hub.url, session: hub.session("carol") ?? null, conversationId }));
     for await (const _ of Bun.stdin.stream()) {}
@@ -86,9 +82,8 @@ async function startHubProcess(ttsUrl: string): Promise<{ url: string; session: 
 }
 
 beforeAll(async () => {
-  const wav = tone();
-  writeFileSync(wavPath, wav);
-  writeFileSync(espeakLog, "");
+  const sounds = [tone(0.8), tone(1.8)];
+  sounds.forEach((wav, i) => writeFileSync(path.join(scratch, `${i}.wav`), wav));
   // espeak-ng: the text comes as arguments or, with --stdin, on stdin; the sound goes to -w FILE or to stdout.
   const espeak = path.join(scratch, "espeak-ng");
   writeFileSync(
@@ -96,9 +91,13 @@ beforeAll(async () => {
     `#!/bin/sh
 out=""; prev=""; stdin=""
 for a in "$@"; do [ "$prev" = "-w" ] && out="$a"; [ "$a" = "--stdin" ] && stdin=1; prev="$a"; done
-echo "$*" >> '${espeakLog}'
-[ -n "$stdin" ] && cat >> '${espeakLog}'
-if [ -n "$out" ]; then cp '${wavPath}' "$out"; else cat '${wavPath}'; fi
+text="$*"
+[ -n "$stdin" ] && text="$(cat)"
+case "$text" in
+${phrases.map((phrase, i) => `  *'${phrase}'*) wav='${scratch}/${i}.wav' ;;`).join("\n")}
+  *) exit 1 ;;
+esac
+if [ -n "$out" ]; then cp "$wav" "$out"; else cat "$wav"; fi
 `,
   );
   chmodSync(espeak, 0o755);
@@ -106,9 +105,15 @@ if [ -n "$out" ]; then cp '${wavPath}' "$out"; else cat '${wavPath}'; fi
     hostname: "127.0.0.1",
     port: 0,
     async fetch(req) {
-      const { pathname } = new URL(req.url);
-      if (req.method !== "POST" || (pathname !== "/tts" && pathname !== "/v1/audio/speech")) return new Response("not found", { status: 404 });
-      httpAsked.push(await req.text());
+      // The speech service's route and field names are not part of the phone's contract.
+      const url = new URL(req.url);
+      let text = await req.text();
+      const type = req.headers.get("content-type") ?? "";
+      if (type.includes("application/json") && text) text = JSON.stringify(JSON.parse(text));
+      if (type.includes("application/x-www-form-urlencoded")) text = [...new URLSearchParams(text).values()].join("\n");
+      const input = [text, ...url.searchParams.values(), decodeURIComponent(url.pathname)].join("\n");
+      const wav = sounds[phrases.findIndex((phrase) => input.includes(phrase))];
+      if (!wav) return new Response("Unknown speech input", { status: 400 });
       return new Response(wav, { headers: { "Content-Type": "audio/wav" } });
     },
   });
@@ -132,21 +137,49 @@ afterAll(async () => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-/** Notes every sound the page starts, with its length in seconds, whichever way it plays it. */
+/** Sample actual output: a play() call, silent unlock clip or muted player isn't a reading. */
 const LISTEN = `
-  window.__heard = [];
+  const meters = [];
+  const connect = AudioNode.prototype.connect;
+  function listen(source, output, player) {
+    const meter = source.context.createAnalyser();
+    connect.call(source, meter, output);
+    meters.push({ meter, player, samples: new Float32Array(meter.fftSize) });
+  }
+  AudioNode.prototype.connect = function (target, ...args) {
+    const result = connect.call(this, target, ...args);
+    if (target === this.context.destination) listen(this, args[0] ?? 0);
+    return result;
+  };
+  let capture;
+  function playing() {
+    if (!this.captureStream) return;
+    const stream = this.captureStream();
+    if (!stream.getAudioTracks().length) return;
+    capture ??= new AudioContext();
+    capture.resume();
+    listen(capture.createMediaStreamSource(stream), 0, this);
+  }
   const play = HTMLMediaElement.prototype.play;
   HTMLMediaElement.prototype.play = function () {
-    this.addEventListener("playing", () => window.__heard.push(this.duration), { once: true });
+    this.addEventListener("playing", playing, { once: true });
     return play.call(this);
   };
-  if (window.AudioBufferSourceNode) {
-    const start = AudioBufferSourceNode.prototype.start;
-    AudioBufferSourceNode.prototype.start = function (...args) {
-      window.__heard.push(this.buffer ? this.buffer.duration : 0);
-      return start.apply(this, args);
-    };
-  }`;
+  function audible({ meter, player, samples }) {
+    if (player && (player.muted || !player.volume || player.paused)) return false;
+    if (meter.context.state !== "running") return false;
+    meter.getFloatTimeDomainData(samples);
+    return samples.some(sample => Math.abs(sample) > 0.001);
+  }
+  function sample(now) {
+    const heard = window.__heard;
+    if (heard && meters.some(audible)) {
+      if (heard.last) heard.ms += Math.min(100, now - heard.last);
+      heard.last = now;
+    }
+    requestAnimationFrame(sample);
+  }
+  requestAnimationFrame(sample);`;
 
 /** The phones' browsers: none of them can say Turkish itself. */
 const PHONES: Record<string, string> = {
@@ -173,29 +206,37 @@ const PHONES: Record<string, string> = {
 };
 
 for (const [phone, script] of Object.entries(PHONES)) {
-  browserTest(`a phone with ${phone} reads a Turkish message aloud from ▶_case023`, async () => {
-    const before = asked();
+  test(`a phone with ${phone} reads a Turkish message aloud from ▶_case023`, async () => {
     const { page, context, errors } = await openSite(hub, { phone: true, hash: `#/c/${conversationId}` });
     await context.addInitScript(LISTEN + script);
     await page.reload();
 
-    // The message, tapped as on a phone; its "Read it aloud" button, under ⋯ where the row folds it away.
-    const message = page.getByText("toplantı yarın saat üçte mi").first();
-    await message.waitFor({ timeout: 10_000 });
-    await message.tap();
-    const speak = page.getByTitle(/^Read it aloud/).first();
-    expect(await speak.waitFor({ state: "attached", timeout: 3_000 }).then(() => true, () => false)).toBe(true);
-    const more = message.locator("xpath=ancestor::li[1]").locator("button", { hasText: /^⋯$/ }).first();
-    if (await more.isVisible()) await more.tap({ timeout: 5_000 });
-    await speak.tap({ timeout: 5_000 });
+    try {
+      // Select each row independently. The longer question should be heard for longer than the greeting;
+      // a fixed sound, wrong row or stale recording must not suffice. No particular voice speed is required.
+      let greetingMs = 0;
+      for (const phrase of phrases) {
+        const message = page.getByText(phrase).first();
+        await message.tap({ timeout: 10_000 });
+        const row = message.locator("xpath=ancestor::li[1]");
+        const more = row.locator("button", { hasText: /^⋯$/ }).first();
+        if (await more.isVisible()) await more.tap({ timeout: 5_000 });
+        const speak = row.getByTitle(/^Read it aloud/).or(row.getByRole("button", { name: "▶", exact: true })).first();
+        expect(await speak.isVisible()).toBe(true);
+        await page.evaluate(() => Reflect.set(window, "__heard", { ms: 0, last: 0 }));
+        await speak.tap({ timeout: 5_000 });
 
-    // The message is heard: the page plays the sound the Hub made of its text.
-    const heard = await page
-      .waitForFunction(() => (Reflect.get(window, "__heard") as number[]).some((seconds) => seconds > 0.5), undefined, { timeout: 8_000 })
-      .then(() => true, () => false);
-    expect({ heard, error: heard ? "" : await page.evaluate(() => document.body.innerText.match(/.*aloud.*/i)?.[0] ?? "") }).toEqual({ heard: true, error: "" });
-    expect(asked().slice(before.length)).toContain("toplantı yarın saat üçte mi");
-    expect(errors).toEqual([]);
-    await context.close();
+        const heard = await page.waitForFunction((shortMs) => {
+          const { ms, last } = Reflect.get(window, "__heard");
+          return shortMs ? ms > Math.max(500, shortMs + 200) : ms > 250 && performance.now() - last > 500;
+        }, greetingMs, { timeout: 8_000 }).then(() => true, () => false);
+        const ms = await page.evaluate(() => Reflect.get(window, "__heard").ms);
+        expect({ phrase, ms, heard }).toEqual({ phrase, ms, heard: true });
+        greetingMs = ms;
+      }
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
   }, 30_000);
 }

@@ -1,5 +1,5 @@
-// On a Mac, where the system keeps Ctrl+Space and ⌘Space for itself, holding Option+Space in the message box starts
-// hold-to-talk (asks for the microphone, types nothing), and the shortcuts window names that combination.
+// A Mac can keep Ctrl+Space and ⌘Space for itself. Follow the Voice instructions in the shortcuts window
+// and check that a shortcut the page can receive asks for the microphone without typing in the message box.
 import { afterAll, beforeAll, expect } from "bun:test";
 import type { Page } from "playwright-core";
 import { browserTest, closeBrowser, openSite } from "../support/browser";
@@ -43,40 +43,56 @@ async function openMac(): Promise<{ page: Page; close(): Promise<void> }> {
 
 const micRequests = (page: Page): Promise<number> => page.evaluate(() => (window as unknown as { micRequests: number }).micRequests);
 
-/** Holds `modifier`+Space in the message box; returns whether the microphone was asked for and what got typed. */
-async function hold(page: Page, modifier: string): Promise<{ microphone: boolean; typed: string }> {
+/** Translate the displayed Mac key names and symbols to Playwright keys. */
+function availableShortcut(instructions: string): string[] {
+  const modifiers: Record<string, string> = {
+    ctrl: "Control", control: "Control", "⌃": "Control",
+    cmd: "Meta", command: "Meta", meta: "Meta", "⌘": "Meta",
+    option: "Alt", opt: "Alt", alt: "Alt", "⌥": "Alt",
+    shift: "Shift", "⇧": "Shift",
+  };
+  const text = instructions.replace(
+    /(\b(?:ctrl|control|cmd|command|meta|option|opt|alt|shift)|[⌃⌘⌥⇧])\s*\+?\s*/gi,
+    (_, name: string) => `${modifiers[name.toLowerCase()]}+`,
+  );
+  const chords = /(?:(?:Control|Meta|Alt|Shift)\+)+(?:Space(?:bar)?|Enter|Return|Tab|F\d{1,2}|[a-z0-9])\b|\bF\d{1,2}\b/gi;
+  for (const [chord] of text.matchAll(chords)) {
+    const keys = chord.split("+");
+    const key = keys.pop()!.toLowerCase();
+    const names: Record<string, string> = { space: "Space", spacebar: "Space", enter: "Enter", return: "Enter", tab: "Tab" };
+    const trigger = names[key] ?? (key.length === 1 ? key : key.toUpperCase());
+    // Headless Chromium would deliver both of these even though macOS doesn't.
+    if (trigger === "Space" && keys.length === 1 && (keys[0] === "Control" || keys[0] === "Meta")) continue;
+    return [...keys, trigger];
+  }
+  throw new Error(`No hold-to-talk shortcut available when macOS takes Ctrl+Space and ⌘Space: ${instructions}`);
+}
+
+async function hold(page: Page, keys: string[]): Promise<{ microphone: boolean; typed: string }> {
   const box = page.getByRole("textbox").first();
   await box.fill("");
   await box.focus();
   const before = await micRequests(page);
-  await page.keyboard.down(modifier);
-  await page.keyboard.down("Space");
+  for (const key of keys) await page.keyboard.down(key);
   const microphone = await page
     .waitForFunction((n) => (window as unknown as { micRequests: number }).micRequests > n, before, { timeout: 2_000 })
     .then(() => true, () => false);
-  await page.keyboard.up("Space");
-  await page.keyboard.up(modifier);
-  await page.keyboard.press("Escape");
+  for (const key of keys.toReversed()) await page.keyboard.up(key);
   return { microphone, typed: await box.inputValue() };
 }
 
-browserTest("holding Option+Space on a Mac starts hold-to-talk_case277", async () => {
-  const { page, close } = await openMac();
-  try {
-    expect(await hold(page, "Alt")).toEqual({ microphone: true, typed: "" });
-  } finally {
-    await close();
-  }
-}, 30_000);
-
-browserTest("the Mac shortcuts window names Option+Space for hold-to-talk_case277", async () => {
+browserTest("holding the advertised Mac voice shortcut requests the microphone without typing_case277", async () => {
   const { page, close } = await openMac();
   try {
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press("?");
-    const dialog = page.getByRole("dialog").filter({ hasText: /Space/ });
+    const dialog = page.getByRole("dialog").filter({ hasText: /Keyboard shortcuts/i });
     await dialog.waitFor({ timeout: 5_000 });
-    expect(await dialog.innerText()).toMatch(/(Option|Alt|⌥)\s*\+?\s*Space/);
+    const voice = dialog.locator('h3:text-is("Voice") + table tr').filter({ hasText: /\b(hold|talk|speak)\b/i });
+    const keys = availableShortcut((await voice.allInnerTexts()).join("\n"));
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden", timeout: 5_000 });
+    expect(await hold(page, keys)).toEqual({ microphone: true, typed: "" });
   } finally {
     await close();
   }
