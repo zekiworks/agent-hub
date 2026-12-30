@@ -68,22 +68,29 @@ for (const [width, height] of [[390, 750], [1280, 700]] as const) {
       await page.getByRole("menuitem", { name: "People and agents, settings…" }).click({ timeout: 5_000 });
       const dialog = page.locator("dialog[open]");
       await dialog.waitFor({ timeout: 5_000 });
-      const heading = dialog.getByRole("heading").first();
+      const heading = dialog.getByRole("heading", { name: /release-coordinator/ });
+      expect(await heading.innerText({ timeout: 2000 })).toContain("build-watcher");
       const close = dialog.getByRole("button", { name: /^(✕|×|Close)/ }).first();
-      await dialog.evaluate((d) => (d.scrollTop = d.scrollHeight));
-      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-      const box = await dialog.evaluate((d) => {
-        const r = d.getBoundingClientRect();
-        return { top: r.top, bottom: r.top + d.clientHeight, scrollTop: d.scrollTop };
+      // Bring a setting near the end into view. The scroll owner may be the dialog or its body.
+      const lower = dialog.getByRole("heading", { name: "Turn into a room" });
+      const moved = await lower.evaluate((el) => {
+        const before = el.getBoundingClientRect().top;
+        el.scrollIntoView({ block: "start", behavior: "instant" });
+        return before - el.getBoundingClientRect().top;
       });
-      expect(box.scrollTop).toBeGreaterThan(100);
-      const inView = (el: Element, b: { top: number; bottom: number }) => {
+      expect(moved).toBeGreaterThan(100);
+      const inView = (el: Element) => {
+        const b = el.closest("dialog")!.getBoundingClientRect();
         const r = el.getBoundingClientRect();
         const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-        return r.top >= b.top - 1 && r.bottom <= b.bottom && !!hit && (hit === el || el.contains(hit));
+        return el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+          r.top >= Math.max(0, b.top) - 1 && r.bottom <= Math.min(innerHeight, b.bottom) + 1 &&
+          r.left >= Math.max(0, b.left) - 1 && r.right <= Math.min(innerWidth, b.right) + 1 &&
+          !!hit && el.contains(hit);
       };
-      expect(await heading.evaluate(inView, box)).toBe(true);
-      expect(await close.evaluate(inView, box)).toBe(true);
+      expect(await lower.evaluate(inView)).toBe(true);
+      expect(await heading.evaluate(inView)).toBe(true);
+      expect(await close.evaluate(inView)).toBe(true);
       await close.click({ timeout: 2_000 });
       expect(await page.locator("dialog[open]").count()).toBe(0);
     } finally {
@@ -95,10 +102,8 @@ for (const [width, height] of [[390, 750], [1280, 700]] as const) {
 /** One way of laying out the card's header: how many visual lines its text above the message takes. */
 interface HeaderLayout {
   lines: number;
-  /** The timestamp shares its visual line with no other header text. */
-  timeAlone: boolean;
-  /** The percentages sit on a line with the sender's header text, taking that line's room. */
-  percentWithSender: boolean;
+  timeVisible: boolean;
+  timeWithSender: boolean;
 }
 
 interface CardLayout {
@@ -122,11 +127,19 @@ function cardLayout(page: Page): Promise<CardLayout> {
     const message = texts(document.body).find((n) => n.textContent?.includes(question) && n.parentElement!.checkVisibility())!.parentElement!;
     let card: HTMLElement = message;
     while (!/from\s*@release-coordinator/.test(card.textContent ?? "")) card = card.parentElement!;
-    const isTime = (s: string) => /^·\s*(just now|.*\d)/.test(s) && !s.includes("%");
+    const isTime = (s: string) => /\b(just now|\d+ min ago|\d{1,2}:\d{2} ?[ap]m)\b/i.test(s);
+    const visible = (node: Text, r: DOMRect) => {
+      const el = node.parentElement!;
+      if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || r.height <= 0 ||
+          r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight) return false;
+      const y = (r.top + r.bottom) / 2;
+      return [r.left + 1, r.right - 1].every((x) => el.contains(document.elementFromPoint(x, y)));
+    };
     const layout = (): HeaderLayout => {
       const messageTop = message.getBoundingClientRect().top;
       // A visual line: text fragments whose vertical centres lie within a few px of each other.
       const rows: { middle: number; parts: string[] }[] = [];
+      let timeVisible = true;
       for (const node of texts(card)) {
         const range = document.createRange();
         range.selectNodeContents(node);
@@ -134,17 +147,18 @@ function cardLayout(page: Page): Promise<CardLayout> {
           if (r.width < 0.5 || r.bottom > messageTop + 1) continue;
           const part = node.textContent!.trim();
           if (!part) continue;
+          if (isTime(part) && !visible(node, r)) timeVisible = false;
           const middle = (r.top + r.bottom) / 2;
           const row = rows.find((x) => Math.abs(x.middle - middle) < 6);
           if (row) row.parts.push(part);
           else rows.push({ middle, parts: [part] });
         }
       }
-      const timeRow = rows.find((x) => x.parts.some(isTime));
+      const timeRows = rows.filter((x) => x.parts.some(isTime));
       return {
         lines: rows.length,
-        timeAlone: !!timeRow && timeRow.parts.every(isTime),
-        percentWithSender: rows.some((x) => x.parts.some((p) => p.includes("83%")) && x.parts.some((p) => p.includes("release-coordinator"))),
+        timeVisible: timeVisible && timeRows.length > 0,
+        timeWithSender: timeRows.length === 1 && timeRows[0]!.parts.some((p) => p.includes("@release-coordinator")),
       };
     };
     const percent = texts(card).find((n) => n.textContent?.includes("83%"))!.parentElement!;
@@ -173,12 +187,13 @@ browserTest("model percentages never leave the timestamp alone on its line_case2
       await page.setViewportSize({ width, height: 700 });
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       const layout = await cardLayout(page);
-      // Judged where the header, without the percentages, fits on one line with the timestamp beside the rest.
-      if (layout.without.lines !== 1) continue;
-      checked.push(width);
-      // Displaced: the timestamp alone on its line while the percentages crowd the sender's line above it.
-      const displaced = layout.shown.timeAlone && layout.shown.percentWithSender;
-      if (layout.without.timeAlone || displaced || !layout.percentVisible || layout.percentClipped) bad.push({ width, layout });
+      // The timestamp must still be readable even on widths where the header wraps naturally.
+      // Where sender and time fit together, expanding percentages can move that line, not split it.
+      const fits = layout.without.lines === 1;
+      if (fits) checked.push(width);
+      if (!layout.shown.timeVisible || !layout.without.timeVisible ||
+          (fits && (!layout.without.timeWithSender || !layout.shown.timeWithSender ||
+            !layout.percentVisible || layout.percentClipped))) bad.push({ width, layout });
     }
     expect(checked.length).toBeGreaterThan(10);
     expect(bad).toEqual([]);

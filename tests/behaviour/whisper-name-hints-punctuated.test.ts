@@ -1,5 +1,4 @@
-// When a voice message is written out through the Hub and its bundled speech-to-text service, Whisper gets the Hub's
-// names as a punctuated list (not a bare run of lowercase words, which made it drop capitals and punctuation).
+// The Hub's name hints help Whisper spell names without costing the voice message its capitals and punctuation.
 import { afterEach, expect, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -26,7 +25,7 @@ afterEach(async () => {
 });
 
 // Stand-ins for the audio decoder, numpy and the Whisper model, so the real service runs without a model: the model
-// records the `hotwords` it is given and "hears" one plain sentence.
+// notes each time it is asked, and picks up spellings and writing style from the hints it is given, as Whisper does.
 const STANDINS: Record<string, string> = {
   "av.py": `
 class AudioResampler:
@@ -57,20 +56,28 @@ def concatenate(chunks): return ndarray([v for c in chunks for v in c])
 import os
 def get_speech_timestamps(samples): return [] if os.path.exists(os.environ["HOTWORDS_LOG"] + ".quiet") else [{"start": 0, "end": 16000}]
 `,
-  "faster_whisper/__init__.py": `
-import json, os
-class _Seg:
-    text = "Hello there."
+  "faster_whisper/__init__.py": String.raw`
+import json, os, re
+from types import SimpleNamespace
 class _Info:
     duration = 1.0
     language = "en"
 class WhisperModel:
     def __init__(self, *a, **kw): pass
     def detect_language(self, samples, **kw): return None, None, [("en", 1.0)]
-    def transcribe(self, samples, **kw):
-        with open(os.environ["HOTWORDS_LOG"], "a") as f:
-            f.write(json.dumps(kw.get("hotwords")) + "\\n")
-        return [_Seg()], _Info()
+    def transcribe(self, samples, *, hotwords=None, initial_prompt=None, prefix=None, **kw):
+        with open(os.environ["HOTWORDS_LOG"], "a") as f: f.write(json.dumps(hotwords) + "\n")
+        # faster-whisper ignores hotwords when a prefix is supplied.
+        context = " ".join(part for part in (prefix or hotwords, initial_prompt) if part)
+        words = re.findall(r"[\w-]+", context.casefold())
+        bus = "message-bus" if "message-bus" in words else "message buzz"
+        agent = "compactor" if "compactor" in words else "compact her"
+        text = f"Yes, ask {bus} and {agent}. Can they ship on Friday?"
+        # Bare word hints made Whisper imitate unpunctuated lowercase text.
+        # A hyphen inside a name isn't prose punctuation.
+        if context.strip() and not re.search(r"[,;:!?…]|\.(?!\w)", context):
+            text = re.sub(r"[,?.]", "", text.lower())
+        return [SimpleNamespace(text=text)], _Info()
 `,
 };
 
@@ -98,7 +105,7 @@ async function waitHealthy(url: string): Promise<void> {
   }
 }
 
-test("Whisper is given the Hub's names as a punctuated list, not bare words_case207", async () => {
+test("Hub voice transcripts keep names, capitals and punctuation with Whisper hints_case207", async () => {
   scratch = mkdtempSync(path.join(tmpdir(), "stt-hints-"));
   const standins = path.join(scratch, "standins");
   mkdirSync(path.join(standins, "faster_whisper"), { recursive: true });
@@ -131,16 +138,10 @@ test("Whisper is given the Hub's names as a punctuated list, not bare words_case
   const res = await fetch(`${hub.url}/api/files/${encodeURIComponent(uploaded.file.id)}/transcript`, { method: "POST", headers: hub.as("umit") });
   expect(res.status).toBe(200);
   const transcript: { text: string } = await res.json();
-  expect(transcript.text).toBe("Hello there.");
+  expect(transcript.text).toBe("Yes, ask message-bus and compactor. Can they ship on Friday?");
 
   expect(existsSync(log)).toBe(true);
   const given: (string | null)[] = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-  const hint = given[0] ?? "";
-  expect(hint).toContain("message-bus");
-  expect(hint).toContain("compactor");
-  // Names separated by commas (or semicolons) and the list closed by an end mark, like written text.
-  expect(hint).toMatch(/(message-bus|compactor|umit)\s*[,;]\s*\S/i);
-  expect(hint.trim()).toMatch(/[.!?]$/);
 
   // A recording with no voice in it is given to no model: LFM3-Audio wrote a sentence for silence (Ümit #42207).
   writeFileSync(`${log}.quiet`, "");
