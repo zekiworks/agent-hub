@@ -9,6 +9,7 @@ import { Hub } from "./hub";
 import type { ExtensionRuntime } from "./extension-runtime";
 import type { Permissions } from "./permissions";
 import type { Reminders } from "./reminders";
+import type { Review } from "./review";
 import { DEFAULT_WAKE_BUDGET } from "./wake-budget";
 import type { Presence } from "./presence";
 import type { Summary } from "./summary";
@@ -31,6 +32,8 @@ export class BusContext {
   reminders?: Reminders;
   /** Tools' "may I run this?" relayed to people (permissions.ts); with the task extension. */
   permissions?: Permissions;
+  /** Reviews (review.ts); with a review extension. */
+  review?: Review;
   /** Wakes agents get from agents and @system in a conversation before a person writes there (wake-budget.ts); 0: no limit. */
   wakeBudget = DEFAULT_WAKE_BUDGET;
   /** Turns owed to agents whose wakes the budget held, released slowly (wake-queue.ts); configured after construction. */

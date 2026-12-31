@@ -9,7 +9,8 @@ import { postMessage } from "./messages";
 const KINDS = { crash: "Crash", ended: "Page ended unexpectedly", freeze: "Page froze", start: "Slow start", report: "Problem report" } as const;
 type Kind = keyof typeof KINDS;
 const PER_HOUR = 20;
-const recent = new Map<string, number[]>();
+/** Each person's reports of the last hour, of each Hub in this process (the tests run many). */
+const recent = new WeakMap<BusContext, Map<string, number[]>>();
 
 const clip = (value: unknown, max: number): string => (typeof value === "string" ? value.slice(0, max) : "");
 
@@ -20,9 +21,11 @@ export async function postBugReport(ctx: BusContext, req: Request, human: string
   const text = clip(body.text, 2000).trim();
   if (!text) throw new HttpError(400, "text must say what happened");
   const now = Date.now();
-  const times = (recent.get(human) ?? []).filter((at) => now - at < 3600_000);
+  const reports = recent.get(ctx) ?? new Map<string, number[]>();
+  recent.set(ctx, reports);
+  const times = (reports.get(human) ?? []).filter((at) => now - at < 3600_000);
   if (times.length >= PER_HOUR) throw new HttpError(429, "Too many reports from this person in the last hour");
-  recent.set(human, [...times, now]);
+  reports.set(human, [...times, now]);
 
   const details = [
     `view: ${clip(body.where, 300) || "?"}`,

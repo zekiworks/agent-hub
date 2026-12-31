@@ -133,10 +133,13 @@ function reviewSection(conv: Conversation): HTMLElement {
   let offered: ReviewModel[] = [];
   // A change just saved: the status line under "Review" says so, beside what changed, not only in the window's head.
   let justSaved = false;
+  let shownCheckers: string[] = [];
   const save = async (next: ReviewSettings): Promise<void> => {
     try {
       justSaved = true;
-      draw(await postJson<ReviewSettingsResponse>(path, { from: state.me, ...next }));
+      // Who checks goes along only when that is what changed: else a room that did not choose keeps the Hub's own.
+      const { checkers, ...others } = next;
+      draw(await postJson<ReviewSettingsResponse>(path, { from: state.me, ...others, ...(checkers === shownCheckers ? {} : { checkers }) }));
       showSaved();
       // Set up or not, the room's messages offer "Should have been reviewed" accordingly (reviewlabels.ts).
       forgetReviewLabels(conv.id);
@@ -159,6 +162,7 @@ function reviewSection(conv: Conversation): HTMLElement {
   };
   const draw = (res: ReviewSettingsResponse): void => {
     const review = res.review;
+    shownCheckers = review.checkers;
     offered = res.available ?? offered;
     section.replaceChildren();
     // Whether Review is on here, and what it will do (Ümit #27991: models added, no reviewer, nothing said it did
@@ -260,6 +264,30 @@ function reviewSection(conv: Conversation): HTMLElement {
     row.append(address, add);
     other.append(row);
     section.append(other);
+
+    // Who checks a request for a yes (Ümit #50046); no model decides that.
+    section.append(h("h4", "review-label", "Who checks a request for a yes"));
+    section.append(h("p", "dialog-hint", "When an agent asks one of you for a yes, the first agent of this list who is connected and did not ask itself is woken to check it. What it says stands under the request, above Approve and Deny. The yes stays yours."));
+    const here = review.checkers.filter((id) => conv.members.includes(id));
+    for (const id of review.checkers) {
+      section.append(listRow(here.includes(id) ? memberLabel(id) : `@${id}`, `@${id} no longer checks requests here`, () => void save({ ...review, checkers: here.filter((r) => r !== id) }), here.includes(id) ? undefined : "not in this room"));
+    }
+    const free = conv.members.filter((id) => id !== "system" && !state.humans.includes(id) && !review.checkers.includes(id));
+    if (free.length > 0) {
+      const pick = h("select", "review-select");
+      pick.setAttribute("aria-label", "An agent to check requests for a yes");
+      for (const id of free) {
+        const option = h("option", "", memberLabel(id));
+        option.value = id;
+        pick.append(option);
+      }
+      const addChecker = h("button", "btn", "Add checker");
+      addChecker.type = "button";
+      addChecker.addEventListener("click", () => void save({ ...review, checkers: [...here, pick.value] }));
+      const line = h("div", "review-add");
+      line.append(pick, addChecker);
+      section.append(line);
+    }
   };
   api<ReviewSettingsResponse>(path)
     .then(draw)

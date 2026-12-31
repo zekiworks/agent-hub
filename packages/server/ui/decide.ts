@@ -3,47 +3,15 @@
 // to read, change and send: what such a message asks is only guessed from its words, and it can ask two things at once
 // (Codex #49709). An approval filed as a task says what it is for and takes one tap (inbox.ts).
 import type { Message } from "@agent-bus/protocol";
-import { mentionedIds } from "@agent-bus/protocol";
+import { asksForYes, mentionedIds, requestCheck } from "@agent-bus/protocol";
 import { postJson } from "./api";
 import { dictated } from "./dictate";
 import { errorText } from "./format";
 import { h } from "./html";
 import { state } from "./state";
-import { mentionsMe } from "./text";
+import { mentionNodes, mentionsMe } from "./text";
 
 const WEEK_MS = 7 * 24 * 60 * 60_000;
-const YES = "(?:yes|OK|okay|approval|go-ahead|permission|decision)";
-/** How agents ask for a yes, in English and Turkish. */
-const ASKS = new RegExp(
-  [
-    `\\b(?:may|shall|should|can) (?:I|we)\\b[^.!?\\n]{0,240}\\?`,
-    `\\b(?:needs?|wait(?:s|ing)? (?:for|on)|until|pending|without|after|with) (?:an? |the |any |your |(?<whose>@[\\w-]+)(?:['’]s)? )?${YES}\\b(?! (?:as|to #|in #))(?: (?:from|by|of) (?<from>@[\\w-]+))?`,
-    `\\bapproval (?:is )?(?:needed|required|pending)\\b`,
-    `\\bplease approve\\b`,
-    `\\b(?:do you approve|OK (?:to|with|for))\\b[^.!?\\n]{0,240}\\?`,
-    `\\bonay(?:ın|ını|ınız|ınızı)?\\b[^.\\n]{0,40}(?:bekl|gerek|lazım|ver)`,
-    `\\bonaylıyor mu`,
-  ].join("|"),
-  "gi"
-);
-/** Whom a sentence or a line speaks to: the names it starts with. "@codex's check" speaks of someone. */
-const SPEAKS_TO = /^[\s*_>-]*((?:@(?:\{[^}\n]*\}|[\w-]+)(?!['’\w-])[\s,:*]*(?:and |ve )?)+)/;
-
-/** `text` asks `me` for a yes, in its own words (not in a quote or in code), in a sentence that is not for somebody else. */
-export function asksForYes(text: string, me: string): boolean {
-  const own = text.replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g, " ").replace(/^>.*$/gm, " ");
-  for (const { index, groups } of own.matchAll(ASKS)) {
-    // "I wait for @codex's go-ahead" asks codex; "May I send it to @codex?" asks me.
-    const giver = groups?.whose ?? groups?.from;
-    if (giver && !mentionedIds(giver).includes(me)) continue;
-    const line = own.slice(own.lastIndexOf("\n", index - 1) + 1);
-    const before = own.slice(0, index).split(/[.!?:]\s+|\n/).at(-1)!.length;
-    const names = SPEAKS_TO.exec(own.slice(index - before)) ?? SPEAKS_TO.exec(line);
-    if (!names || mentionedIds(names[1]!).includes(me)) return true;
-  }
-  return false;
-}
-
 /** I answered it: a reply to it, or later in its thread a message of mine that names it or its writer. */
 function answered(message: Message): boolean {
   return (state.caches.get(message.conversationId)?.messages ?? []).some(
@@ -73,6 +41,33 @@ function lock(seq: number, on: boolean): void {
   else answering.delete(seq);
   const drawn = [rows.get(seq), ...document.querySelectorAll<HTMLElement>(`.msg-decide[data-decide="${seq}"]`)];
   for (const row of drawn) row?.querySelector("fieldset")?.toggleAttribute("disabled", on);
+}
+
+/**
+ * What the agents who check requests say of this one, under it for everyone who reads it (Ümit #50046): "@codex is
+ * checking this request", then "Review approved by @codex". A person's own approval is said elsewhere (Codex #50053).
+ */
+export function checkLines(message: Message): HTMLElement | undefined {
+  const check = message.deletedAt ? undefined : requestCheck(message);
+  if (!check) return undefined;
+  const box = h("div", "msg-check");
+  const line = (kind: string, mark: string, what: string, rest = "", seq?: number): void => {
+    const p = h("p", `msg-check-line msg-check-${kind}`);
+    p.append(h("strong", "", mark ? `${mark} ${what}` : what));
+    if (rest) p.append(`: ${rest}`);
+    if (seq !== undefined) p.append(" ", ...mentionNodes(`#${seq}`));
+    box.append(p);
+  };
+  for (const r of check.reviews) {
+    if (r.verdict === "approved") line("approved", "✓", `Review approved by @${r.by}`, r.text, r.seq);
+    else if (r.verdict === "changes") line("changes", "✕", `@${r.by} says: changes needed`, r.text, r.seq);
+    else line("said", "", `@${r.by} answered without a verdict`, r.text, r.seq);
+  }
+  if (check.reviews.length === 0) {
+    if (check.asked) line("asked", "⏳", `@${check.asked} is checking this request`);
+    else line("changes", "⚠", "Not reviewed", `${check.checkers.filter((id) => id !== message.from).map((id) => `@${id}`).join(" or ") || "another agent"} is not in this conversation`);
+  }
+  return box;
 }
 
 /** The two buttons; either opens my answer to `message`, which is still to be sent. `after`: it is. */

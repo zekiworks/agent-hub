@@ -19,7 +19,7 @@ import { navigate, viewHash } from "./routing";
 import { renderSidebar } from "./sidebar";
 import { conversationTitle, state } from "./state";
 import { fetchMessage, mentionNodes } from "./text";
-import { decideButtons, waitsForMyYes } from "./decide";
+import { checkLines, decideButtons, waitsForMyYes } from "./decide";
 import { closeWindowButton } from "./dialogs";
 import { dictated } from "./dictate";
 
@@ -729,7 +729,9 @@ function renderCard(
   actions.append(note);
   card.classList.toggle("inbox-unread", as === "mine" && mine?.readAt === undefined);
   const states = task.bug ? h("span", "task-states", message.ext?.task?.label.replace(/^Bug · /, "") ?? "") : taskStates(task);
-  card.append(head, text, ...(task.type === "approval" ? [renderEvidence(message, actions)] : []), states, actions);
+  // Whole on its own it is not drawn as its room draws it, which has this under the message.
+  const check = opts.full && !opts.inRoom ? checkLines(message) : undefined;
+  card.append(head, text, ...(check ? [check] : []), ...(task.type === "approval" ? [renderEvidence(message, actions)] : []), states, actions);
   return card;
 }
 

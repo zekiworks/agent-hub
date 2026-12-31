@@ -56,6 +56,8 @@ import {
   type StatsResponse,
   type ThreadSummary,
   isAgentVoice,
+  REQUEST_CHECK,
+  type RequestCheck,
 } from "@agent-bus/protocol";
 import { checklistItemId, checklistMarkdown, checklistTicks, parseChecklistMarkdown } from "./checklist-items";
 
@@ -784,6 +786,10 @@ function toMessage(
   thread?: { title: string; parent: number | null; first: string | null }
 ): Message {
   const ext = row.ext_json ? (JSON.parse(row.ext_json) as MessageExtensions) : undefined;
+  // What was said of a request in another room is not this room's to read, and what was said of other words says nothing
+  // of these (Codex #50088).
+  const check = ext?.[REQUEST_CHECK]?.data as RequestCheck | undefined;
+  if (check && (check.room !== row.conversation_id || check.revision !== (row.edited_at ?? 0))) delete ext![REQUEST_CHECK];
   const task = ext?.task?.data as Task | undefined;
   // A bug kept before bugs had links reads as having none (Ümit #35344); in its annotation too, as the Tasks service has it.
   // One kept before reporters (Can #35929) reads with its message's writer as its reporter, as Tasks draws it.
@@ -2042,6 +2048,13 @@ export class BusDatabase {
       if (from === undefined || from === to) return [];
       const seqs = JSON.stringify(rows.map((r) => r.seq));
       this.db.query("UPDATE messages SET conversation_id = ?2 WHERE seq IN (SELECT value FROM json_each(?1))").run(seqs, to);
+      // What was said of a request stays behind, also when it comes back one day; Review.onMoved counts what came along.
+      this.db
+        .query(
+          `UPDATE messages SET ext_json = json_set(ext_json, '$.check.data.reviews', json('[]'), '$.check.data.room', '')
+           WHERE seq IN (SELECT value FROM json_each(?1)) AND json_type(ext_json, '$.check') = 'object'`
+        )
+        .run(seqs);
       this.db.query("UPDATE thread_titles SET conversation_id = ?2 WHERE root_seq IN (SELECT value FROM json_each(?1))").run(seqs, to);
       this.db.query("UPDATE pinned_messages SET conversation_id = ?2 WHERE seq IN (SELECT value FROM json_each(?1))").run(seqs, to);
       const fileIds = new Set(
@@ -3486,6 +3499,28 @@ export class BusDatabase {
   getMessage(seq: number): Message | null {
     const row = this.db.query<MessageRow, [number]>("SELECT * FROM messages WHERE seq = ?1").get(seq);
     return row ? (this.withReceipts([row])[0] ?? null) : null;
+  }
+
+  /** The check kept on `seq`, also one of other words or another room, which nobody is shown any more. */
+  storedCheck(seq: number): RequestCheck | undefined {
+    const row = this.db.query<{ data: string | null }, [number]>("SELECT json_extract(ext_json, '$.check.data') AS data FROM messages WHERE seq = ?1").get(seq);
+    return row?.data ? (JSON.parse(row.data) as RequestCheck) : undefined;
+  }
+
+  /** The requests whose check has one of `seqs` as an answer. */
+  requestsCheckedBy(seqs: readonly number[]): number[] {
+    return this.db
+      .query<{ seq: number }, [string]>(
+        `SELECT DISTINCT m.seq FROM messages m, json_each(m.ext_json, '$.check.data.reviews') r
+         WHERE instr(m.ext_json, '"check"') > 0 AND json_extract(r.value, '$.seq') IN (SELECT value FROM json_each(?1))`
+      )
+      .all(JSON.stringify(seqs))
+      .map((row) => row.seq);
+  }
+
+  /** The messages written as replies to `seq` itself, oldest first. */
+  repliesTo(seq: number): Message[] {
+    return this.withReceipts(this.db.query<MessageRow, [number]>("SELECT * FROM messages WHERE reply_to_seq = ?1 ORDER BY seq").all(seq));
   }
 
   /** What someone went on saying in a call joins their line `seq` (call-text.ts): written by the Hub, not an edit of theirs. */

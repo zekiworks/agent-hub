@@ -361,6 +361,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   // Reviews (Can #20761, #20763): the first `box=review` extension keeps rooms' reviewers and decision models.
   const reviewBox = Object.values(options.boxes ?? {}).find((box) => box.role === "review");
   const review = reviewBox ? new Review(ctx, reviewBox) : undefined;
+  ctx.review = review;
   // Agents' mail to the Hub's people (Can #36773): the first `box=mail` extension sends it, signed with its secret.
   const mailBox = Object.entries(options.boxes ?? {}).find(([, box]) => box.role === "mail");
   const email = new Email(ctx, mailBox ? { ...mailBox[1], secret: secretAt(path.join(dataDir, `${mailBox[0]}-extension.secret`)) } : undefined, options.email);

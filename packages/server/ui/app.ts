@@ -1,5 +1,5 @@
 // The conversations page (index.html): wires the modules together, routes between views and boots.
-import { QUOTE_TEXT_CHARS, SYSTEM_AGENT_ID, type Conversation, type Message, type ViewerServerFrame } from "@agent-bus/protocol";
+import { QUOTE_TEXT_CHARS, REQUEST_CHECK, SYSTEM_AGENT_ID, type Conversation, type Message, type ViewerServerFrame } from "@agent-bus/protocol";
 import type { LinkSigner } from "../link-keys";
 import { messageLink, type MessageLink } from "../message-link";
 import { api, PROFILE_KEY, SESSION_KEY, setLinkSigner } from "./api";
@@ -463,7 +463,7 @@ function handleFrame(frame: ViewerServerFrame): void {
       if (frame.named?.includes(state.me)) namedByEdit(frame.message, frame.conversation, frame.where);
       // Moved: the room's threads it left or joined, counted again by the Hub (the other room gets a frame of its own).
       if (frame.moved) threadsMoved(frame.conversation.id);
-      if (frame.message.ext?.task) void refreshInbox();
+      if (frame.message.ext?.task || frame.message.ext?.[REQUEST_CHECK]) void refreshInbox();
       bugsChanged(frame.message);
       historyChanged(frame.message);
       scheduledTaskChanged(frame.message);

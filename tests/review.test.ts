@@ -7,7 +7,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Message, PostMessageResponse, ReviewLabelsResponse, ReviewSettingsResponse } from "@agent-bus/protocol";
+import { requestCheck, verdictOf, type Message, type PostMessageResponse, type ReviewLabelsResponse, type ReviewSettingsResponse } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
 import { MAJORITY, score } from "../packages/review-ext/scripts/score";
 import { agentSocketUrl, busFetch, getJson, postJson, startBus } from "./helpers";
@@ -43,9 +43,9 @@ function model(name: string, word: string, kind: "chat" | "decision"): Bun.Serve
   });
 }
 
-async function startReviewExtension(dir: string): Promise<{ url: string; stop: () => Promise<void> }> {
+async function startReviewExtension(dir: string, env: Record<string, string> = {}): Promise<{ url: string; stop: () => Promise<void> }> {
   const child = Bun.spawn(["bun", "run", path.join(import.meta.dir, "../packages/review-ext/src/server.ts")], {
-    env: { ...process.env, REVIEW_PORT: "0", REVIEW_DATA_DIR: dir },
+    env: { ...process.env, REVIEW_PORT: "0", REVIEW_DATA_DIR: dir, ...env },
     stdout: "pipe",
     stderr: "inherit",
   });
@@ -142,7 +142,7 @@ test("only a room's people set its reviewers and decision models, from its membe
   expect((await postJson(b, path_, { from: "carol", reviewers: ["codex"], models: ["not an address"] })).status).toBe(400);
   const set = await postJson(b, path_, { from: "carol", reviewers: ["@codex"], models });
   expect(set.status).toBe(200);
-  expect(((await set.json()) as ReviewSettingsResponse).review).toEqual({ reviewers: ["codex"], models });
+  expect(((await set.json()) as ReviewSettingsResponse).review).toEqual({ reviewers: ["codex"], models, checkers: [] });
   expect((await getJson<ReviewSettingsResponse>(b, path_, "carol")).review.reviewers).toEqual(["codex"]);
 });
 
@@ -288,4 +288,209 @@ test("score.ts gives each model's and the majority rule's agreement, precision a
   ]);
   const printed = Bun.spawnSync(["bun", "run", path.join(import.meta.dir, "../packages/review-ext/scripts/score.ts"), path.join(reviewDir, "review.sqlite")]);
   expect(printed.stdout.toString()).toMatch(/majority rule\s+5\s+80%\s+100%\s+67%/);
+});
+
+/** Message `seq` as the room shows it, once `ok`. */
+async function shown(b: BusServerHandle, id: string, seq: number, ok: (m: Message) => boolean): Promise<Message> {
+  let found: Message | undefined;
+  for (const until = Date.now() + 3000; Date.now() < until; await Bun.sleep(30)) {
+    const { messages } = await getJson<{ messages: Message[] }>(b, `/api/conversations/${id}/messages?from=carol&limit=50`, "carol");
+    found = messages.find((m) => m.seq === seq);
+    if (found && ok(found)) return found;
+  }
+  throw new Error(`#${seq} never got there: ${JSON.stringify(found?.ext)}`);
+}
+const verdicts = (m: Message) => requestCheck(m)?.reviews.map((r) => [r.by, r.verdict, r.text]);
+const reviewed = (n: number) => (m: Message) => requestCheck(m)?.reviews.length === n;
+
+test("a request for a yes is checked by the first checker there, whatever the models say; its verdict stands on the request; neither it nor the person's Approved is checked (Ümit #50046)", async () => {
+  const b = bus!;
+  for (const agent of ["webapp", "zeki", "codex"]) await joinAgent(b, agent);
+  const id = await room(b, ["webapp", "zeki", "codex"]);
+  const set = (body: Record<string, unknown>) => postJson(b, `/api/conversations/${id}/review`, { from: "carol", reviewers: [], models: [], ...body });
+  expect((await set({ checkers: ["uma"] })).status).toBe(400);
+  expect((await set({ checkers: ["zeki", "codex"] })).status).toBe(200);
+  // An open page from before that knows nothing of them does not take them away.
+  expect(((await (await set({})).json()) as ReviewSettingsResponse).review.checkers).toEqual(["zeki", "codex"]);
+
+  const ask = (await send(b, { from: "webapp", conversationId: id, text: "@carol the page is ready. May I put it live tonight?", wake: [] })).message.seq;
+  const notice = (await noticeFor(b, id, ask))!;
+  expect(notice.wake).toEqual(["zeki"]);
+  expect(notice.text).toStartWith(`review> @webapp asks carol for a yes. @zeki: check #${ask} first. Reply to this message, beginning with`);
+  expect(requestCheck(await shown(b, id, ask, (m) => !!requestCheck(m)))).toEqual({ checkers: ["zeki", "codex"], asked: "zeki", notice: notice.seq, room: id, revision: 0, reviews: [] });
+
+  // Its answer, which asks for a yes in passing, starts no check of its own.
+  const first = (await send(b, { from: "zeki", replyToSeq: ask, text: "✕ Changes needed: the date is wrong.\n\n@carol please approve only after that.", wake: [] })).message.seq;
+  expect(verdicts(await shown(b, id, ask, reviewed(1)))).toEqual([["zeki", "changes", "the date is wrong."]]);
+  // To the notice, too; what it says later without a verdict does not take one away.
+  await send(b, { from: "zeki", replyToSeq: notice.seq, text: "**✓ Review approved.** The date is right now.", wake: [] });
+  await shown(b, id, ask, (m) => requestCheck(m)?.reviews[0]?.verdict === "approved");
+  await send(b, { from: "zeki", replyToSeq: ask, text: "I looked at the phone as well.", wake: [] });
+  // The other checker's word stands beside it; anyone else's and the asker's own do not count.
+  await send(b, { from: "webapp", replyToSeq: ask, text: "✓ Review approved by me", wake: [] });
+  const second = (await send(b, { from: "codex", replyToSeq: ask, text: "Review approved", wake: [] })).message.seq;
+  expect(verdicts(await shown(b, id, ask, reviewed(2)))).toEqual([["codex", "approved", ""], ["zeki", "approved", "The date is right now."]]);
+
+  await send(b, { from: "carol", replyToSeq: ask, text: "Approved." });
+  await Bun.sleep(500);
+  expect((await notices(b, id)).map((m) => m.seq)).toEqual([notice.seq]);
+
+  // Changed so that it asks for a yes itself, it still starts no check.
+  expect((await postJson(b, `/api/messages/${first}/edit`, { from: "zeki", text: "✕ Changes needed: the date.\n\n@carol may I tell them?" })).status).toBe(200);
+  await Bun.sleep(300);
+  expect((await notices(b, id)).length).toBe(1);
+
+  // A verdict taken back is gone.
+  expect((await postJson(b, `/api/messages/${second}/delete`, { from: "codex" })).status).toBe(200);
+  await shown(b, id, ask, reviewed(1));
+
+  // The first in the list does not check its own request.
+  const own = (await send(b, { from: "zeki", conversationId: id, text: "@carol shall I send the letter?", wake: [] })).message.seq;
+  expect((await noticeFor(b, id, own))!.wake).toEqual(["codex"]);
+  // No question to a person: "Bob" is another agent, and a quoted question is somebody else's.
+  await send(b, { from: "webapp", conversationId: id, text: "@codex may I restart it?\n\n> @carol may I?", wake: [] });
+  await Bun.sleep(500);
+  expect((await notices(b, id)).length).toBe(2);
+});
+
+test("an edited request is checked anew, one that no longer asks has no check; with no checker in the room the request says so (Codex #50048)", async () => {
+  await extension.stop();
+  extension = await startReviewExtension(reviewDir, { REVIEW_CHECKERS: "codex, @zeki" });
+  await bus!.stop();
+  sockets.clear();
+  const b = (bus = startBus({ host: "127.0.0.1", port: 0, dataDir, humans: ["carol", "uma"], boxes: { review: { url: extension.url, role: "review" } } }));
+  for (const agent of ["webapp", "codex"]) await joinAgent(b, agent);
+  // Nobody chose anything here: the Hub's own checkers.
+  const id = await room(b, ["webapp", "codex"]);
+  const ask = (await send(b, { from: "webapp", conversationId: id, text: "@carol may I spend $5?", wake: ["codex"] })).message.seq;
+  // Woken by the request itself too: that turn knew nothing of the verdict (antigravity-benchmark #50089).
+  const old = (await noticeFor(b, id, ask))!;
+  expect(old.wake).toEqual(["codex"]);
+  await send(b, { from: "codex", replyToSeq: ask, text: "✓ Review approved: within the budget.", wake: [] });
+  await shown(b, id, ask, reviewed(1));
+  await Bun.sleep(20);
+  const edit = (text: string) => postJson(b, `/api/messages/${ask}/edit`, { from: "webapp", text });
+  expect((await edit("@carol may I spend $500?")).status).toBe(200);
+  await shown(b, id, ask, reviewed(0));
+  const again = (await notices(b, id)).filter((m) => m.quote?.seq === ask);
+  expect(again.map((m) => m.wake)).toEqual([["codex"], ["codex"]]);
+  // An answer to the first notice, or to the request itself, may be about $5; one to the new notice is not (Codex #50088).
+  await send(b, { from: "codex", replyToSeq: old.seq, text: "✓ Review approved: $5 is fine.", wake: [] });
+  await send(b, { from: "codex", replyToSeq: ask, text: "✓ Review approved: $5 is fine.", wake: [] });
+  await Bun.sleep(200);
+  expect(verdicts(await shown(b, id, ask, () => true))).toEqual([]);
+  await send(b, { from: "codex", replyToSeq: again[1]!.seq, text: "✕ Changes needed: too dear.", wake: [] });
+  expect(verdicts(await shown(b, id, ask, reviewed(1)))).toEqual([["codex", "changes", "too dear."]]);
+  await edit("@carol never mind.");
+  await shown(b, id, ask, (m) => !requestCheck(m));
+
+  const apart = (await send(b, { from: "carol", to: "#apart", text: "Just us." })).conversation.id;
+  await postJson(b, `/api/conversations/${apart}/members`, { from: "carol", ids: ["webapp"] });
+  const alone = (await send(b, { from: "webapp", conversationId: apart, text: "@carol may I tell them the secret plan?", wake: [] })).message.seq;
+  expect((await noticeFor(b, apart, alone))!).toMatchObject({ wake: [], text: expect.stringContaining("Nobody could check it first: @codex or @zeki is not in this conversation.") });
+  expect(requestCheck(await shown(b, apart, alone, (m) => !!requestCheck(m)))).toEqual({ checkers: ["codex", "zeki"], room: apart, revision: 0, reviews: [] });
+  expect((await notices(b, id)).some((m) => m.text.includes("secret"))).toBe(false);
+});
+
+test("only an explicit approval is one: not a tick, a quote, a condition, or one with a refusal after it (Codex #50088)", () => {
+  const verdicts: Array<[string, string, string]> = [
+    ["✓ Review approved: it prints cleanly.\nMore.", "approved", "it prints cleanly."],
+    ["**✓ Review approved.**\n\nThe price is right.", "approved", "The price is right."],
+    ["Review approved", "approved", ""],
+    ["> ✓ Review approved.\n\nChanges needed: the price is wrong.", "changes", "the price is wrong."],
+    ["✓ Review approved.\n\n✕ Changes needed: the price.", "changes", "the price."],
+    ["✕ Changes needed: the date", "changes", "the date"],
+    ["Not approved: too dear", "changes", "too dear"],
+    ["✓ Tests pass, but not approved.", "said", "✓ Tests pass, but not approved."],
+    ["✓ Review approved once the price is right", "said", "✓ Review approved once the price is right"],
+    ["✓ Review approved, but only for ten", "said", "✓ Review approved, but only for ten"],
+    ["Review approved\nonly if the price is reduced.", "said", "Review approved"],
+    ["✓ Review approved:\n\n- once the date is right", "said", "✓ Review approved:"],
+    ["Review approved? No.", "said", "Review approved? No."],
+    ["Review approved: no.", "said", "Review approved: no."],
+    ["Review approved: no changes needed.", "approved", "no changes needed."],
+    ["LGTM", "said", "LGTM"],
+    ["I am looking at it.", "said", "I am looking at it."],
+  ];
+  expect(verdicts.map(([text]) => [text, verdictOf(text).verdict, verdictOf(text).text])).toEqual(verdicts);
+});
+
+test("a verdict stays in the room it was given in: a moved request is checked anew there, one whose verdict moved away loses it, and both together keep it (Codex #50088)", async () => {
+  const b = bus!;
+  for (const agent of ["webapp", "codex"]) await joinAgent(b, agent);
+  const id = await room(b, ["webapp", "codex"]);
+  const other = (await send(b, { from: "carol", to: "#printing", text: "Printing." })).conversation.id;
+  await postJson(b, `/api/conversations/${other}/members`, { from: "carol", ids: ["webapp", "codex", "uma"] });
+  for (const place of [id, other]) await postJson(b, `/api/conversations/${place}/review`, { from: "carol", reviewers: [], models: [], checkers: ["codex"] });
+  const asked = async () => {
+    const seq = (await send(b, { from: "webapp", conversationId: id, text: "@carol may I print ten?", wake: [] })).message.seq;
+    const notice = (await noticeFor(b, id, seq))!.seq;
+    return { seq, notice };
+  };
+  const approve = async (seq: number) => (await send(b, { from: "codex", replyToSeq: seq, text: "✓ Review approved: SECRET supplier agrees.", wake: [] })).message.seq;
+  const move = (seq: number, body: Record<string, unknown>) => postJson(b, `/api/messages/${seq}/move`, { from: "carol", toConversationId: other, ...body });
+
+  const alone = await asked();
+  await approve(alone.seq);
+  await shown(b, id, alone.seq, reviewed(1));
+  const res = await move(alone.seq, { withAnswers: false });
+  expect(res.status).toBe(200);
+  expect(await res.text()).not.toContain("SECRET");
+  const there = await shown(b, other, alone.seq, (m) => !!requestCheck(m));
+  expect(requestCheck(there)).toMatchObject({ room: other, reviews: [] });
+  expect((await noticeFor(b, other, alone.seq))!.wake).toEqual(["codex"]);
+  expect(JSON.stringify(await getJson(b, `/api/conversations/${other}/messages?from=uma&limit=50`, "uma"))).not.toContain("SECRET");
+
+  // There nobody checks and nobody it asks is in; what was said of it is deleted meanwhile, and does not come back with it.
+  const quiet = (await send(b, { from: "carol", to: "#quiet", text: "Quiet." })).conversation.id;
+  const away = await asked();
+  const said = await approve(away.notice);
+  await shown(b, id, away.seq, reviewed(1));
+  expect((await move(away.seq, { withAnswers: false, toConversationId: quiet })).status).toBe(200);
+  expect((await postJson(b, `/api/messages/${said}/delete`, { from: "codex" })).status).toBe(200);
+  const back = await move(away.seq, { withAnswers: false, toConversationId: id });
+  expect(back.status).toBe(200);
+  expect(await back.text()).not.toContain("SECRET");
+  expect(verdicts(await shown(b, id, away.seq, (m) => !!requestCheck(m)))).toEqual([]);
+
+  const left = await asked();
+  const gone = await approve(left.seq);
+  await shown(b, id, left.seq, reviewed(1));
+  expect((await move(gone, { withAnswers: false })).status).toBe(200);
+  expect(requestCheck(await shown(b, id, left.seq, reviewed(0)))!.asked).toBe("codex");
+
+  // A thread goes with all that is in it.
+  const start = (await send(b, { from: "carol", conversationId: id, text: "Posters, please." })).message.seq;
+  const both = (await send(b, { from: "webapp", replyToSeq: start, text: "@carol may I print ten?", wake: [] })).message.seq;
+  expect(await noticeFor(b, id, both)).toBeDefined();
+  await approve(both);
+  await shown(b, id, both, reviewed(1));
+  const before = (await notices(b, other)).length;
+  const thread = await postJson(b, `/api/messages/${start}/move-thread`, { from: "carol", toConversationId: other });
+  expect([thread.status, await thread.text()]).toEqual([200, expect.anything()]);
+  expect(verdicts(await shown(b, other, both, reviewed(1)))).toEqual([["codex", "approved", "SECRET supplier agrees."]]);
+  await Bun.sleep(300);
+  // Its own notice came along; no other was written.
+  expect((await notices(b, other)).length).toBe(before + 1);
+}, 20_000);
+
+test("a person's plain answer to a request goes to no model either (Codex #50090)", async () => {
+  const b = bus!;
+  const judge = model("judge-approve", "approved", "decision");
+  try {
+    for (const agent of ["webapp", "codex", "neon"]) await joinAgent(b, agent);
+    const id = await room(b, ["webapp", "codex", "neon"]);
+    const set = { from: "carol", reviewers: ["neon"], models: [`127.0.0.1:${judge.port}`], checkers: ["codex"] };
+    expect((await postJson(b, `/api/conversations/${id}/review`, set)).status).toBe(200);
+    const ask = (await send(b, { from: "webapp", conversationId: id, text: "@carol may I print ten?", wake: [] })).message.seq;
+    const notice = (await noticeFor(b, id, ask))!;
+    await send(b, { from: "carol", replyToSeq: ask, text: "Approved." });
+    // Said on its own it is a message like any other.
+    const other = (await send(b, { from: "carol", conversationId: id, text: "The budget is approved for all of us." })).message.seq;
+    expect((await noticeFor(b, id, other))!.wake).toEqual(["neon"]);
+    expect((await notices(b, id)).map((m) => m.seq)).toHaveLength(2);
+    expect(notice.wake).toEqual(["codex"]);
+  } finally {
+    judge.stop(true);
+  }
 });
