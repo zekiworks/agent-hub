@@ -3,6 +3,7 @@
 import {
   baseAgentId,
   isJsonObject,
+  MAX_SPEECH_WORDS_LENGTH,
   SENDER_LEVELS,
   shownSender,
   RESOURCES_AGENT_ID,
@@ -15,6 +16,7 @@ import {
   type NotifyFromChoices,
   type NotifyFromResponse,
   type Participant,
+  type SpeechWordsResponse,
   AGENT_VOICES,
   isAgentVoice,
 } from "@agent-bus/protocol";
@@ -420,7 +422,7 @@ export async function handleAgentTokens(ctx: BusContext, sockets: AgentSockets, 
 }
 
 /** POST /api/settings {from, key, value}: a person's own settings. */
-export async function postSetting(ctx: BusContext, req: Request): Promise<{ participant: Participant } | NotifyFromResponse | { showPresence: boolean }> {
+export async function postSetting(ctx: BusContext, req: Request): Promise<{ participant: Participant } | NotifyFromResponse | SpeechWordsResponse | { showPresence: boolean }> {
   const body = await readJsonObject(req);
   const participant = typeof body.from === "string" ? ctx.db.getParticipant(body.from.trim().toLowerCase()) : null;
   if (!participant) throw new HttpError(400, "from must be a participant id; settings are per participant");
@@ -436,6 +438,17 @@ export async function postSetting(ctx: BusContext, req: Request): Promise<{ part
   } else if (body.key === "voiceLanguage" && (body.value === "en" || body.value === "tr" || body.value === "auto" || body.value === "default")) {
     const { voiceLanguage: _, ...rest } = participant.settings;
     settings = body.value === "default" ? rest : { ...rest, voiceLanguage: body.value };
+  } else if (body.key === "speechWords" && Array.isArray(body.value) && body.value.every((word) => typeof word === "string")) {
+    // Names and terms this person often says (Ümit #49791): theirs alone, so nobody hears that they changed.
+    const seen = new Set<string>();
+    const speechWords = (body.value as string[])
+      .flatMap((word) => word.split(/[,\n]/))
+      .map((word) => word.replace(/\s+/g, " ").trim())
+      .filter((word) => word !== "" && !seen.has(word.toLowerCase()) && seen.add(word.toLowerCase()));
+    if (speechWords.join(",").length > MAX_SPEECH_WORDS_LENGTH) throw new HttpError(400, `Too long: ${MAX_SPEECH_WORDS_LENGTH} characters at the most. A short list works best.`);
+    const { speechWords: _, ...rest } = participant.settings;
+    ctx.db.setSettings(participant.id, speechWords.length > 0 ? { ...rest, speechWords } : rest);
+    return { speechWords };
   } else if (body.key === "needsInbox" && typeof body.value === "boolean") {
     settings = { ...participant.settings, needsInbox: body.value };
     needsChanged = true;
@@ -485,7 +498,7 @@ export async function postSetting(ctx: BusContext, req: Request): Promise<{ part
     ctx.hub.notifyFromChanged(participant.id, notifyFrom);
     return { notifyFrom };
   } else {
-    throw new HttpError(400, "People settings: englishSpeech, voiceLanguage, boolean needsInbox, needsTraining, threads or showPresence, needsModels (a list of model names), bugForm, or notifyFrom ({sender, level})");
+    throw new HttpError(400, "People settings: englishSpeech, voiceLanguage, speechWords (a list), boolean needsInbox, needsTraining, threads or showPresence, needsModels (a list of model names), bugForm, or notifyFrom ({sender, level})");
   }
   ctx.db.setSettings(participant.id, settings);
   ctx.hub.broadcastParticipants();

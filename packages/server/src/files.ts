@@ -183,8 +183,9 @@ export async function speechToText(
     // ship it on friday"); "docs, leo, maya." keeps them in English and Turkish (launch demo, 26 Nov). People's names
     // go capitalised: as lowercase ids Whisper copied "leo" in lowercase mid-sentence (three-projects demo, 30 Nov).
     const names = `${ctx.hub.knownIds().map((id) => (ctx.hub.isHuman(id) ? id.charAt(0).toUpperCase() + id.slice(1) : id)).join(", ")}.`;
-    const query = new URLSearchParams({ hotwords: names });
     const settings = asker ? ctx.db.getParticipant(asker)?.settings : undefined;
+    // First the words this person often says (Ümit #49791): last, or among many, they help less.
+    const query = new URLSearchParams({ hotwords: [...(settings?.speechWords ?? []), names].join(", ") });
     // English goes to LFM3-Audio-2B unless the person picked Whisper, for the words while talking too (Ümit #37743: LFM
     // models are the defaults, Whisper a person's choice; Codex #37745); the service uses it only when it has an
     // LFM3-Audio server (its STT_LIQUID_URL), else Whisper writes it.

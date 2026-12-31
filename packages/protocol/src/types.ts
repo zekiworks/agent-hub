@@ -35,6 +35,12 @@ export interface AgentSettings {
    * guess. Only this person's voice messages change.
    */
   voiceLanguage?: "en" | "tr" | "auto";
+  /**
+   * People: names and terms they often say, which Whisper is told before it writes their voice messages, their dictation
+   * and what they say in calls (Ümit #49791: "Qwen" came out as "kuven"). Theirs alone: GET /api/speech-words, never a
+   * Participant's `settings` sent to others.
+   */
+  speechWords?: string[];
   /** People: whether decision models judge their Inbox messages. Absent means on. */
   needsInbox?: boolean;
   /**
@@ -2141,6 +2147,14 @@ export interface AboutResponse {
 /** GET /api/speech-languages: the only languages speech-to-text can write here (["en"]); [] when it does not limit them. */
 export interface SpeechLanguagesResponse {
   languages: string[];
+}
+
+/** The most characters a person's `speechWords` have together: with a long list Whisper writes its words where others were said. */
+export const MAX_SPEECH_WORDS_LENGTH = 300;
+
+/** GET /api/speech-words, and POST /api/settings with key `speechWords`: the asking person's own. */
+export interface SpeechWordsResponse {
+  speechWords: string[];
 }
 
 /** POST /api/files/:id/transcript: what was said in an audio file (voice messages). */

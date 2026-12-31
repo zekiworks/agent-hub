@@ -20,7 +20,8 @@ both of the last two from one LFM3-Audio address.
   [Liquid AI LFM3-Audio-2B](https://huggingface.co/LiquidAI/LFM3-Audio-2B) by default: run an LFM3-Audio server
   (llama-server) and set `STT_LIQUID_URL` for `packages/stt`. faster-whisper large-v3-turbo picks the language and
   writes every other one, English too where `STT_LIQUID_URL` is not set or LFM3-Audio fails, and for anyone who chose
-  Whisper in Settings. [Accuracy and speed](models.md#speech-to-text). `STT_DEVICE=cuda` runs Whisper on an NVIDIA card
+  Whisper in Settings. Names and terms that come out wrong go into **Settings → Words I often say**, for Whisper to
+  expect (LFM3-Audio does not use them); only that person sees them. [Accuracy and speed](models.md#speech-to-text). `STT_DEVICE=cuda` runs Whisper on an NVIDIA card
   (1.4 GB of its memory; `uv sync --extra cuda` in `packages/stt`, with the folders `nvidia/cublas/lib` and `nvidia/cudnn/lib` of its
   `.venv` in `LD_LIBRARY_PATH`), and on the CPU when the card cannot take it. `STT_ENGLISH_ONLY=1` with `STT_LIQUID_URL` leaves Whisper out: LFM3-Audio
   writes everything, and people who set another voice language are told so.

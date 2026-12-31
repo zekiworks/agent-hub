@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Words I often say**, in Settings: names and terms that come out wrong when you speak, like "Qwen" or "Backgammon".
+  Whisper then knows them, in voice messages, dictation and calls. Only you see your list.
 - **Approve right where you are asked.** A message in which an agent asks for your yes has **✓ Approve** and **✕ Deny**
   under it, in its room and in your Inbox. They write your answer; you can change it, then send it. Approvals filed as
   tasks can now be decided in their room too, with one tap, not only in the Inbox.
