@@ -1238,7 +1238,7 @@ test("a listening agent is not woken for what was said while it was muted, out o
   close();
 }, 60_000);
 
-test("one person and a listening agent are a call, which another person can join, and which ends when the last person leaves", async () => {
+test("one person and a listening agent are a call, which another person can join, and which ends when one of them leaves (Can #49950)", async () => {
   const { phones, room, got, id, close } = await listeners(["can", "umit"]);
   const [can, umit] = phones as [Phone, Phone];
   expect((await can.callRoom(room, undefined, { ring: [], listen: ["alpha", id.beta, id.gamma, "nobody"] })).status).toBe(409);
@@ -1271,11 +1271,53 @@ test("one person and a listening agent are a call, which another person can join
   expect(stt.languages.slice(asked)).toEqual([null]);
   await post(hub, "/api/settings", "can", { from: "can", key: "voiceLanguage", value: "auto" });
   await can.hangUp();
-  await until(() => umit.people.length === 1, "her alone with it");
-  expect(umit.closed).toBeUndefined();
-  await umit.hangUp();
-  await until(() => umit.state.call === undefined, "the end");
+  await until(() => umit.state.call === undefined, "the end for her too, though it listens");
+  expect(umit.notices.at(-1)).toBe("@can left. The call ended.");
   await until(() => can.state.rooms === undefined, "no call in the room");
+  close();
+}, 40_000);
+
+test("alone with a listening agent, someone who does not answer or never connects does not end the call; one left who still rings someone keeps it until that is over (Can #49950)", async () => {
+  const { phones, room, id, close } = await listeners(["can", "umit", "zarife"]);
+  const [can, umit, zarife] = phones as [Phone, Phone, Phone];
+  await can.callRoom(room, undefined, { ring: ["umit"], listen: [id.beta] });
+  await until(() => umit.state.rings.length === 1, "her prompt");
+  await umit.ask("answer", { ring: umit.state.rings[0]!.id, accept: false });
+  await until(() => umit.state.rings.length === 0, "her answer");
+  await Bun.sleep(200);
+  expect(can.people).toEqual(["can"]);
+  // Joined, but her page never got its sound: she was not there.
+  await umit.ask("room", { room, listening: [id.beta] });
+  await until(() => can.people.length === 2 && umit.state.call !== undefined, "her name");
+  await umit.hangUp();
+  await until(() => can.people.length === 1, "him alone again");
+  expect(can.closed).toBeUndefined();
+
+  await umit.callRoom(room);
+  await until(() => can.people.length === 2, "both");
+  await can.call("zarife");
+  await until(() => zarife.state.rings.length === 1, "the third's prompt");
+  await umit.hangUp();
+  await until(() => can.people.length === 1, "him ringing");
+  await zarife.ask("answer", { ring: zarife.state.rings[0]!.id, accept: false });
+  await until(() => can.state.call === undefined, "the end");
+  close();
+}, 40_000);
+
+test("when the one left rings someone who never answers, the call ends and its room offers no Join any more (#50066)", async () => {
+  const { phones, room, id, close } = await listeners(["can", "umit", "zarife"], { calls: { ringMs: 1500 } });
+  const [can, umit, zarife] = phones as [Phone, Phone, Phone];
+  await can.callRoom(room, undefined, { ring: ["umit"], listen: [id.beta] });
+  await until(() => umit.state.rings.length === 1, "her prompt");
+  await umit.join();
+  await until(() => can.people.length === 2 && umit.closed === undefined && umit.people.length === 2, "both");
+  expect(await umit.hears()).toBeDefined();
+  await can.call("zarife");
+  await until(() => zarife.state.rings.length === 1, "the third's prompt");
+  await umit.hangUp();
+  await until(() => umit.state.rooms?.length === 1, "Join for her");
+  await until(() => can.state.call === undefined, "the end");
+  await until(() => umit.state.rooms === undefined && zarife.state.rooms === undefined, "no Join in the room");
   close();
 }, 40_000);
 

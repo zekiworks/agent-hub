@@ -1390,7 +1390,8 @@ between people, and someone in one cannot be called into the other.
   written, and at most every 10 seconds each. Asked by name ("Codex, …", also as Turkish speech-to-text writes it:
   "Kodeks") one has its turn 2 seconds after the question, though others talk on. A turn comes with everything said since the last one. The agent answers in the
   call's thread, or not at all. 👂 beside the call shows who listens, and anyone in the call can change it there. With an
-  agent listening, one person alone is a call too. Each turn runs the agent's own model, on its own subscription or
+  agent listening, one person alone is a call too; but when the others have left a call, it ends for the last one, though
+  agents listen. Each turn runs the agent's own model, on its own subscription or
   key; these turns do not count toward the room's wake budget. An agent must be connected to be ticked. It is woken only
   for what was said while it listened, was connected and was in the room. Whoever joins has seen who listens: an agent
   added since asks them to look again.

@@ -357,6 +357,8 @@ export class CallText {
     for (const said of this.said.values()) said.end();
     const minutes = Math.max(1, Math.round((Date.now() - this.began) / 60_000));
     return (this.queue = this.queue.then(() => {
+      // The Hub has stopped meanwhile, and its database is closed.
+      if (this.stopped) return;
       this.finish();
       for (const agent of this.listening.keys()) this.pay(agent);
       this.say(`The call ended after ${minutes} minute${minutes === 1 ? "" : "s"}.`);

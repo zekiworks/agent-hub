@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A call ends when you are the only one left in it**, also with agents listening. Until now it went on until you hung
+  up. A call you start with an agent alone still lasts until you hang up.
 - **Words I often say**, in Settings: names and terms that come out wrong when you speak, like "Qwen" or "Backgammon".
   Whisper then knows them, in voice messages, dictation and calls. Only you see your list.
 - **Approve right where you are asked.** A message in which an agent asks for your yes has **✓ Approve** and **✕ Deny**
