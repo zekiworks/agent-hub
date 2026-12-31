@@ -1,7 +1,7 @@
 // The Settings dialog: a person's own settings. On the bus (POST /api/settings): who writes their English voice
 // messages as text. In this browser: whether the routing lines under messages show (#10096), typing suggestions, and what
 // stands behind them in calls (Ümit #43624).
-import type { AgentSettings, InstructionsResponse, NeedsModelsResponse, SpeechLanguagesResponse } from "@agent-bus/protocol";
+import { MAX_SPEECH_WORDS_LENGTH, type AgentSettings, type InstructionsResponse, type NeedsModelsResponse, type SpeechLanguagesResponse, type SpeechWordsResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { backdropSetting } from "./backdrop";
 import { closeWindowButton } from "./dialogs";
@@ -60,6 +60,7 @@ function render(): void {
   const voices = h("div");
   voices.append(
     voiceLanguageSetting(me?.settings.voiceLanguage),
+    speechWordsSetting(),
     h("h3", "", "Voice messages in English are written by"),
     select,
     h(
@@ -357,6 +358,70 @@ function voiceLanguageSetting(current: AgentSettings["voiceLanguage"]): HTMLElem
   });
   const section = h("div");
   section.append(h("h3", "", "My voice messages are in"), select, note);
+  return section;
+}
+
+/** The saves of my words, one after the other, so that the last one made stays, also when Settings was closed meanwhile (Codex #49872). */
+let savingWords: Promise<void> = Promise.resolve();
+
+/** Names and terms I often say, for Whisper to expect (Ümit #49791); nobody else sees them. */
+function speechWordsSetting(): HTMLElement {
+  const input = h("input");
+  input.type = "text";
+  input.id = "speech-words";
+  input.placeholder = "Qwen, Backgammon, deploy";
+  input.maxLength = MAX_SPEECH_WORDS_LENGTH;
+  input.disabled = true;
+  const label = h("label", "", "Words I often say");
+  label.htmlFor = input.id;
+  const title = h("h3");
+  title.append(label);
+  const note = h("p", "dialog-hint", "");
+  note.setAttribute("role", "status");
+  // With spaces after the commas, unless the field would then hold more than it takes: typing in it would lose words.
+  const show = ({ speechWords }: SpeechWordsResponse): void => {
+    const spaced = speechWords.join(", ");
+    input.value = spaced.length <= MAX_SPEECH_WORDS_LENGTH ? spaced : speechWords.join(",");
+  };
+  savingWords
+    .then(() => api<SpeechWordsResponse>("/api/speech-words"))
+    .then(
+      (mine) => {
+        show(mine);
+        input.disabled = false;
+      },
+      (error: unknown) => (note.textContent = errorText(error))
+    );
+  let saves = 0;
+  input.addEventListener("change", () => {
+    const written = input.value;
+    const save = ++saves;
+    note.textContent = "Saving…";
+    savingWords = savingWords.then(async () => {
+      let said = "Saved: your next voice message uses them.";
+      try {
+        const mine = await postJson<SpeechWordsResponse>("/api/settings", { from: state.me, key: "speechWords", value: [written] });
+        // Tidied, as the Hub keeps them, unless I write on.
+        if (input.value === written) show(mine);
+      } catch (error) {
+        said = errorText(error);
+      }
+      if (save === saves) note.textContent = said;
+    });
+  });
+  const section = h("div");
+  section.append(
+    title,
+    input,
+    h(
+      "p",
+      "dialog-hint",
+      "Names and terms that come out wrong when you speak, with commas between them. Whisper then knows them, in voice " +
+        "messages, dictation and calls. Keep it short: with many words it can write one you didn't say. LFM3-Audio doesn't " +
+        "use them. Only you see this list."
+    ),
+    note
+  );
   return section;
 }
 

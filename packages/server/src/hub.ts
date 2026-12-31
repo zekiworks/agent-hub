@@ -350,9 +350,9 @@ export class Hub {
   toParticipant(record: ParticipantRecord): Participant {
     const connections = record.kind === "agent" ? (this.agentSockets.get(record.id)?.size ?? 0) : 0;
     const connectionError = record.kind === "agent" ? this.connectionError(record.id) : undefined;
-    // Everyone gets everyone's settings; whom a person keeps quiet (Can #38941) and whether they show when they are here
-    // (Ümit #47189) are theirs alone.
-    const { notifyFrom: _, showPresence, ...settings } = record.settings;
+    // Everyone gets everyone's settings; whom a person keeps quiet (Can #38941), the words they often say (Ümit #49791) and
+    // whether they show when they are here (Ümit #47189) are theirs alone.
+    const { notifyFrom: _, speechWords: _words, showPresence, ...settings } = record.settings;
     const participant: Participant = {
       id: record.id,
       kind: record.kind,

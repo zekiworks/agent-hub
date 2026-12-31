@@ -636,6 +636,7 @@ function parseSettings(json: string): AgentSettings {
   const displayName = typeof parsed.displayName === "string" && parsed.displayName.trim() && parsed.displayName.trim().length <= 40 ? parsed.displayName.trim() : undefined;
   const englishSpeech = parsed.englishSpeech === "whisper" || parsed.englishSpeech === "liquid" ? parsed.englishSpeech : undefined;
   const voiceLanguage = parsed.voiceLanguage === "en" || parsed.voiceLanguage === "tr" || parsed.voiceLanguage === "auto" ? parsed.voiceLanguage : undefined;
+  const speechWords = Array.isArray(parsed.speechWords) && parsed.speechWords.every((w) => typeof w === "string") ? (parsed.speechWords as string[]) : undefined;
   const needsInbox = typeof parsed.needsInbox === "boolean" ? parsed.needsInbox : undefined;
   const needsTraining = parsed.needsTraining === true ? true : undefined;
   const needsModels = Array.isArray(parsed.needsModels) && parsed.needsModels.every((m) => typeof m === "string") ? (parsed.needsModels as string[]) : undefined;
@@ -649,6 +650,7 @@ function parseSettings(json: string): AgentSettings {
     ...(isAgentVoice(parsed.voice) ? { voice: parsed.voice } : {}),
     ...(englishSpeech ? { englishSpeech } : {}),
     ...(voiceLanguage ? { voiceLanguage } : {}),
+    ...(speechWords ? { speechWords } : {}),
     ...(needsInbox !== undefined ? { needsInbox } : {}),
     ...(needsTraining ? { needsTraining } : {}),
     ...(needsModels ? { needsModels } : {}),

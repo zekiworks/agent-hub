@@ -26,7 +26,7 @@ beforeEach(() => {
     },
   });
   dataDir = mkdtempSync(path.join(tmpdir(), "mb-transcribe-test-"));
-  bus = startBus({ port: 0, dataDir, humans: ["carol"], sttUrl: `http://127.0.0.1:${stt.port}` });
+  bus = startBus({ port: 0, dataDir, humans: ["carol", "bob"], sttUrl: `http://127.0.0.1:${stt.port}` });
 });
 
 afterEach(() => {
@@ -63,4 +63,39 @@ test("a person who picked Whisper for English in Settings gets Whisper, also for
   await busFetch(bus!, "/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from: "carol", key: "englishSpeech", value: "liquid" }) }, "carol");
   expect((await busFetch(bus!, "/api/transcribe", { method: "POST", body: audio }, "carol")).status).toBe(200);
   expect(heard[2]).toMatchObject({ english: "liquid" });
+});
+
+// "Qwen" came out as "kuven" (Ümit #49791): Whisper is told the words a person often says, before the Hub's own names.
+test("the words a person often says go first to speech-to-text, for them alone", async () => {
+  const set = (value: unknown, as = "carol") =>
+    busFetch(bus!, "/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from: as, key: "speechWords", value }) }, as);
+  const mine = async (as = "carol") => ((await (await busFetch(bus!, "/api/speech-words", {}, as)).json()) as { speechWords: string[] }).speechWords;
+  const said = async (as = "carol") => {
+    expect((await busFetch(bus!, "/api/transcribe", { method: "POST", body: new Uint8Array(10) }, as)).status).toBe(200);
+    return heard.at(-1)!.hotwords!;
+  };
+  const before = await said();
+  expect(await mine()).toEqual([]);
+  // As written in Settings: one line with commas.
+  const saved = await set([" Qwen,  Backgammon , qwen,,\nLiquid  Ultra "]);
+  expect(await saved.json()).toEqual({ speechWords: ["Qwen", "Backgammon", "Liquid Ultra"] });
+  expect(await mine()).toEqual(["Qwen", "Backgammon", "Liquid Ultra"]);
+  expect(await said()).toBe(`Qwen, Backgammon, Liquid Ultra, ${before}`);
+  // Nobody else has them or sees them.
+  expect(await mine("bob")).toEqual([]);
+  expect(await said("bob")).not.toContain("Qwen");
+  const state = await (await busFetch(bus!, "/api/state", {}, "bob")).text();
+  expect(state).toContain("carol");
+  expect(state).not.toContain("Backgammon");
+  // Another setting leaves them; too long a list and one that is no list are refused, and change nothing.
+  await busFetch(bus!, "/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from: "carol", key: "voiceLanguage", value: "tr" }) }, "carol");
+  expect((await set(["x".repeat(301)])).status).toBe(400);
+  // What fits into the field fits here, though it is shown with spaces after its commas.
+  const tight = Array.from({ length: 100 }, (_, i) => String.fromCharCode(97 + (i % 26)) + Math.floor(i / 26)).join(",");
+  expect([tight.length <= 300, (await set([tight])).status, (await mine()).length]).toEqual([true, 200, 100]);
+  expect((await set(["Qwen", "Backgammon", "Liquid Ultra"])).status).toBe(200);
+  expect((await set("Qwen")).status).toBe(400);
+  expect((await mine()).length).toBe(3);
+  expect(await (await set([""])).json()).toEqual({ speechWords: [] });
+  expect(await said()).toBe(before);
 });

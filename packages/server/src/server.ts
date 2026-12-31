@@ -21,6 +21,7 @@ import {
   type PushKnownResponse,
   type StateResponse,
   agentVoice,
+  type SpeechWordsResponse,
 } from "@agent-bus/protocol";
 import { AgentTokens } from "./agent-tokens";
 import { about } from "./about";
@@ -879,6 +880,10 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     const transcriptMatch = /^\/api\/files\/([^/]+)\/transcript$/.exec(pathname);
     if (method === "POST" && transcriptMatch?.[1]) return json(await transcribeFile(ctx, decodeURIComponent(transcriptMatch[1]), options.sttUrl, viewer));
     if (method === "GET" && pathname === "/api/speech-languages") return json(await speechLanguages(options.sttUrl));
+    if (method === "GET" && pathname === "/api/speech-words") {
+      if (viewer.kind !== "human") throw new HttpError(403, "Only people have words they often say");
+      return json({ speechWords: db.getParticipant(viewer.id)?.settings.speechWords ?? [] } satisfies SpeechWordsResponse);
+    }
     if (method === "POST" && pathname === "/api/transcribe") {
       if (viewer.kind !== "human") throw new HttpError(403, "Only a signed-in person's box is written from speech");
       return json(await transcribeAudio(ctx, req, url, options.sttUrl, viewer.id));
