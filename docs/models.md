@@ -41,6 +41,51 @@ with its audio part (mmproj) as Q8_0, in llama-server; Whisper as int8 in faster
 Granite writes numbers out ("seventy" for 70), which explains the difference between the two columns. In Turkish,
 LFM3-Audio gets 55% of words wrong and Granite Speech has no Turkish, so Turkish stays with Whisper.
 
+### Tiny models: TinyASR and Miskal
+
+Measured on 31 Dec 2026 and **not supported**: [TinyASR](https://github.com/dkaraush/tinyasr) (Apache 2.0, 30 to 40 MB
+for each group of languages, commit `c2e03f26`) and [Miskal](https://huggingface.co/freyavoice/miskal-en) 0.3.0
+(`miskal-en-lm` and `miskal-tr-lm`, 7.7 MB each; the Turkish one has a license of its own). Both are very fast on a CPU,
+and TinyASR comes close to Whisper on sentences read aloud. On real voice messages it does not.
+
+100 FLEURS recordings (test split, one for each sentence, by a fixed seed) in each language, wrong words after taking out
+capitals and punctuation:
+
+| Language | Whisper large-v3-turbo | TinyASR | Miskal | TinyASR against Whisper, 95% interval |
+|---|---:|---:|---:|---:|
+| English* | 4.6% | 7.4% | 17.0% | 1.5 to 4.1 points worse |
+| Turkish* | 5.7% | 6.0% | 7.2% | 0.9 points better to 1.5 worse |
+| German | 4.4% | 7.3% | | 1.9 to 3.8 points worse |
+| Spanish | 3.9% | 6.9% | | 2.1 to 3.9 points worse |
+| French | 5.2% | 8.3% | | 1.7 to 4.4 points worse |
+
+\* Numbers as digits or words both counted right. The English recordings are those of the table above, all written and
+scored anew by one script: LFM3-Audio-2B gets 5.2% there, and TinyASR is 1.0 to 3.5 points worse than that. (The table
+above is from an earlier run and scorer: 4.7% and 5.0%.) TinyASR used its English, Russian and Ukrainian file, the best of
+its three with English; the others got 8.1% and 11.0%. Miskal wrote nothing for some very quiet recordings; with the sound
+made louder first it got 11.0%, TinyASR 7.1%. The intervals come from drawing the recordings anew in pairs, 20,000 times.
+
+| Turkish, whole recording | Time, 8 cores of its own | Time, the same cores busy | Memory of the process |
+|---|---:|---:|---:|
+| Whisper large-v3-turbo (int8) | 2.25 s | 10.5 s | 1.7 GB |
+| TinyASR | 0.14 s | 0.28 s | 0.2 GB |
+| Miskal | 0.31 s | | 0.1 GB |
+
+**Real voice messages decided it.** For 20 Turkish ones, 8 to 35 seconds long and with English words in them, a listener who
+did not know which program had written what chose the closest text, or several:
+
+| Only Whisper | Only TinyASR | Both | None | Miskal |
+|---:|---:|---:|---:|---:|
+| 10 | 1 | 5 | 4 | never |
+
+- **TinyASR can lose the beginning.** In 2 of the 20 the first seven seconds were missing with its default beam of 4.
+  The voice detection heard them, and a beam of 1 wrote them, but that gets 7.5% of the read Turkish words wrong instead of
+  6.0% ([tinyasr#11](https://github.com/dkaraush/tinyasr/issues/11)).
+- **It has to be told one language.** Its own detector agreed with the language of the text written at the time in 46 of 57
+  Turkish and 88 of 100 English voice messages; on read sentences it was always right.
+- **In the four where none was good,** the wrong words were names Whisper does not know: "Qwen" became "kuven", and
+  "Backgammon" became "Beckham". With those names given in advance it wrote them.
+
 ## Small models
 
 The defaults are **LFM3-1.7B** for typing suggestions, **d1-2B** for the optional suggestion of which agent to
