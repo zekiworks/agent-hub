@@ -117,6 +117,100 @@ for (const phone of [false, true]) {
   }, 60_000);
 }
 
+browserTest("a yes typed into the room answers the question before it; a bare Approved answers only what it replies to (Can #50207)", async () => {
+  const old = await ask("@maya may I paint the door?");
+  const open = async (thread: number, text: string) => (await alpha.connection.write({ replyToSeq: thread }, text, { wake: [] } as never)).message.seq;
+  const next = await open(old, "@maya may I paint the window, too?");
+  const { page, context, errors } = await openSite(hub, { human: "maya", hash: `#/c/${room}` });
+  try {
+    const approve = (seq: number) => row(page, seq).getByRole("button", { name: "✓ Approve…" });
+    await approve(next).waitFor({ timeout: 10_000 });
+    const say = (text: string, extra: Record<string, unknown> = {}) => post(hub, "/api/messages", "maya", { from: "maya", ...(extra.replyToSeq ? {} : { to: "@@shop" }), text, ...extra });
+    await say("Approved.", { replyToSeq: old });
+    await approve(old).waitFor({ state: "hidden", timeout: 5000 });
+    expect(await approve(next).isVisible()).toBe(true);
+
+    const first = await ask("@maya may I order the paint?");
+    const second = await ask("@maya may I order brushes?");
+    await approve(second).waitFor({ timeout: 5000 });
+    // Not answers to it: for somebody else, no decision, a decision on what bob asks.
+    await say("@bob yes, at six");
+    await say("OK, @bob, see you at six.");
+    await say("No errors in the logs.");
+    expect(await approve(second).isVisible()).toBe(true);
+    const yes = (await say("yes. so it comes tomorrow?")).message.seq;
+    const said = row(page, second).getByText("You wrote “yes. so it comes tomorrow?”");
+    for (const again of [false, true]) {
+      if (again) await page.reload();
+      await said.waitFor({ timeout: 10_000 });
+      expect(await row(page, second).getByText(`#${yes}`).count()).toBe(1);
+      expect([await approve(second).isVisible(), await approve(first).isVisible(), await approve(next).isVisible()]).toEqual([false, true, true]);
+    }
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/loose.png` });
+    await row(page, second).getByRole("button", { name: "Answer again" }).click();
+    await approve(second).click({ timeout: 5000 });
+    await row(page, second).getByRole("button", { name: "Send", exact: true }).click();
+    await approve(second).waitFor({ state: "detached", timeout: 5000 });
+    expect(await answers(second)).toEqual(["Approved."]);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("only a yes right below a request answers it without a reply, and only while it is there (Codex #50223)", async () => {
+  const { page, context, errors } = await openSite(hub, { human: "maya", hash: `#/c/${room}` });
+  try {
+    const approve = (seq: number) => row(page, seq).getByRole("button", { name: "✓ Approve…" });
+    const wrote = (seq: number) => row(page, seq).getByText("You wrote");
+    const say = async (from: string, text: string, extra: Record<string, unknown> = {}) =>
+      (await post(hub, "/api/messages", from, { from, ...(extra.replyToSeq ? {} : { to: "@@shop" }), text, ...extra })).message.seq as number;
+    const here = (seq: number) => row(page, seq).waitFor({ timeout: 5000 });
+    const change = async (seq: number, what: string, body: Record<string, unknown> = {}) =>
+      expect((await fetch(`${hub.url}/api/messages/${seq}/${what}`, { method: "POST", headers: { ...hub.as("maya"), "Content-Type": "application/json" }, body: JSON.stringify({ from: "maya", ...body }) })).status).toBe(200);
+
+    // Somebody asks something else in between: my "yes" may be for them, unless it names the agent.
+    const spend = await ask("@maya may I spend $500?");
+    await approve(spend).waitFor({ timeout: 10_000 });
+    await say("bob", "@maya any errors in the logs?");
+    await here(await say("maya", "No, none."));
+    await here(await say("maya", "ok"));
+    expect([await approve(spend).isVisible(), await wrote(spend).count()]).toEqual([true, 0]);
+    const named = await say("maya", "@alpha yes, go ahead");
+    await wrote(spend).waitFor({ timeout: 5000 });
+
+    // Edited into something else, or deleted, it answers nothing any more.
+    await change(named, "edit", { text: "@alpha wait, hold on" });
+    await approve(spend).waitFor({ timeout: 5000 });
+    expect(await wrote(spend).count()).toBe(0);
+    const sell = await ask("@maya may I sell the old chairs?");
+    const ok = await say("maya", "ok");
+    await wrote(sell).waitFor({ timeout: 5000 });
+    await change(ok, "delete");
+    await approve(sell).waitFor({ timeout: 5000 });
+    expect(await wrote(sell).count()).toBe(0);
+    // Brought back by "Answer again", the buttons stay, also when the room is drawn again.
+    await say("maya", "yes");
+    await row(page, sell).getByRole("button", { name: "Answer again" }).click({ timeout: 5000 });
+    await here(await say("maya", "Thanks for the list."));
+    expect([await approve(sell).isVisible(), await wrote(sell).count()]).toEqual([true, 0]);
+
+    // A bare answer to a message that asked nothing is no answer to the request below it.
+    const found = await ask("I found the paint.");
+    const buy = (await alpha.connection.write({ replyToSeq: found }, "@maya may I buy 1,000 litres?", { wake: [] } as never)).message.seq;
+    await approve(buy).waitFor({ timeout: 5000 });
+    const said = await say("maya", "Approved.", { replyToSeq: found });
+    for (const again of [false, true]) {
+      if (again) await page.reload();
+      await row(page, said).waitFor({ timeout: 10_000 });
+      expect(await approve(buy).isVisible()).toBe(true);
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
 browserTest("an answer on its way is the only one: nothing to press in the room or the Inbox until it is sent or has failed", async () => {
   const seq = await ask("@maya shall I archive the old orders?");
   const { page, context, errors } = await openSite(hub, { human: "maya", hash: `#/c/${room}` });

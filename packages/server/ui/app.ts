@@ -459,6 +459,7 @@ function handleFrame(frame: ViewerServerFrame): void {
       break;
     case "changed":
       messageChanged(frame.message, frame.conversation);
+      yesGiven(frame.message);
       callWords(frame.message);
       if (frame.named?.includes(state.me)) namedByEdit(frame.message, frame.conversation, frame.where);
       // Moved: the room's threads it left or joined, counted again by the Hub (the other room gets a frame of its own).

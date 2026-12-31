@@ -2229,6 +2229,9 @@ button:disabled {
 .msg-decide-box {
   display: contents;
 }
+.msg-decide-box[hidden] {
+  display: none;
+}
 .msg-decide > .task-evidence {
   flex: 1 1 100%;
 }

@@ -107,6 +107,19 @@ export function verdictOf(text: string): Pick<RequestReview, "verdict" | "text">
   return { verdict, text: plain.length > 240 ? `${plain.slice(0, 239)}…` : plain };
 }
 
+const LOOSE = /^\s*(?:@(?:\{[^}\n]*\}|[\w-]+)[\s,:]+)?(?:yes|no|ok|okay|(?:not )?approved|denied|evet|hayır|tamam|onay(?:landı|lıyorum)?)(?=\s*(?:$|[.,;:!\n–—-])|\s+please\b)/iu;
+
+/**
+ * A yes or a no that stands for itself at the beginning of `text` ("yes. so they solve 4?"), as people write it into the
+ * room without a reply; not "No errors in the logs" (Codex #50223). `to`: whom
+ * it names first, before or after that: "OK, @bob, see you at six" is for bob.
+ */
+export function looseDecision(text: string): { to?: string } | undefined {
+  if (!LOOSE.test(text)) return undefined;
+  const to = mentionedIds(text)[0];
+  return to === undefined ? {} : { to };
+}
+
 /** A person's answer to a request that is nothing but the decision ("Approved.", "OK", "Not approved: too dear"). */
 export function isPlainDecision(text: string): boolean {
   return /^\s*(?:(?:not )?approved\b|denied\b)/i.test(text) || /^\s*(?:ok|okay|yes|no|evet|hayır|tamam|onay|onaylandı|onaylıyorum)[\s.!]*$/i.test(text);

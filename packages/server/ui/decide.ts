@@ -3,7 +3,7 @@
 // to read, change and send: what such a message asks is only guessed from its words, and it can ask two things at once
 // (Codex #49709). An approval filed as a task says what it is for and takes one tap (inbox.ts).
 import type { Message } from "@agent-bus/protocol";
-import { asksForYes, mentionedIds, requestCheck } from "@agent-bus/protocol";
+import { asksForYes, isPlainDecision, looseDecision, mentionedIds, requestCheck, SYSTEM_AGENT_ID } from "@agent-bus/protocol";
 import { postJson } from "./api";
 import { dictated } from "./dictate";
 import { errorText } from "./format";
@@ -12,24 +12,55 @@ import { state } from "./state";
 import { mentionNodes, mentionsMe } from "./text";
 
 const WEEK_MS = 7 * 24 * 60 * 60_000;
-/** I answered it: a reply to it, or later in its thread a message of mine that names it or its writer. */
+/** An agent's message that asks me for a yes, answered or not. */
+function asksMe(message: Message): boolean {
+  if (!state.me || message.fromKind !== "agent" || message.systemSource || message.task || message.deletedAt || message.forwarded) return false;
+  const toMe = mentionsMe(message.text) || message.quote?.from === state.me || state.conversations.get(message.conversationId)?.kind === "dm";
+  return toMe && asksForYes(message.text, state.me);
+}
+
+/** A thread's first message carries no `threadId`: it is its own number. */
+const threadOf = (message: Message): number => message.threadId ?? message.seq;
+
+/**
+ * I answered it: a reply to it, or later in its thread a message of mine that names it or its writer. A bare "Approved."
+ * that quotes another message answers that one only (Can #50207: it hid the next question).
+ */
 function answered(message: Message): boolean {
-  return (state.caches.get(message.conversationId)?.messages ?? []).some(
+  const messages = state.caches.get(message.conversationId)?.messages ?? [];
+  return messages.some(
     (m) =>
       m.from === state.me &&
       m.seq > message.seq &&
       !m.deletedAt &&
       (m.quote?.seq === message.seq ||
-        (m.threadId === message.threadId && (m.text.includes(`#${message.seq}`) || m.quote?.from === message.from || mentionedIds(m.text).includes(message.from))))
+        (threadOf(m) === threadOf(message) &&
+          (m.text.includes(`#${message.seq}`) ||
+            ((m.quote?.from === message.from || mentionedIds(m.text).includes(message.from)) && !(m.quote && isPlainDecision(m.text))))))
   );
+}
+
+const SOON_MS = 2 * 60 * 60_000;
+
+/**
+ * What I wrote into the room, not as a reply, that reads as my answer to `message`: a yes or a no, soon after, right
+ * below it (Can #50207: his "yes" 21 seconds later was not taken for one). With other people's or agents' messages in
+ * between it may be for those (Codex #50223), unless it begins with the name of the agent that asked.
+ */
+function looseAnswer(message: Message): Message | undefined {
+  const messages = state.caches.get(message.conversationId)?.messages ?? [];
+  return messages.find((m) => {
+    if (m.from !== state.me || m.seq < message.seq || m.createdAt - message.createdAt >= SOON_MS || m.quote || m.deletedAt) return false;
+    const answer = looseDecision(m.text);
+    if (!answer || (answer.to !== undefined && answer.to !== message.from)) return false;
+    const above = messages.findLast((o) => o.seq < m.seq && !o.deletedAt && !o.systemSource && o.from !== SYSTEM_AGENT_ID && (answer.to ? o.from === answer.to : o.from !== state.me));
+    return above?.seq === message.seq;
+  });
 }
 
 /** An agent's message of the last week that asks me for a yes I have not given or refused yet. */
 export function waitsForMyYes(message: Message): boolean {
-  if (!state.me || message.fromKind !== "agent" || message.systemSource || message.task || message.deletedAt || message.forwarded) return false;
-  if (Date.now() - message.createdAt > WEEK_MS) return false;
-  const toMe = mentionsMe(message.text) || message.quote?.from === state.me || state.conversations.get(message.conversationId)?.kind === "dm";
-  return toMe && asksForYes(message.text, state.me) && !answered(message);
+  return Date.now() - message.createdAt <= WEEK_MS && asksMe(message) && !answered(message);
 }
 
 /** Messages my answer to is on its way or sent: one answer each, from the room and the Inbox together (Codex #49739). */
@@ -134,6 +165,36 @@ export function decideButtons(message: Message, after: () => void = () => {}): H
   return row;
 }
 
+/**
+ * With a yes or a no of mine that was no reply, `row` says so instead of asking again, for as long as that is there;
+ * "Answer again" brings the buttons back. In the room only: whatever I write there clears its messages from my Inbox.
+ */
+function drawLoose(row: HTMLElement, message: Message): void {
+  // Not while I am writing an answer there.
+  if (row.querySelector("form")) return;
+  const mine = looseAnswer(message);
+  const key = mine && `${mine.seq} ${mine.text}`;
+  const shown = key === row.dataset.again ? undefined : key;
+  if (shown === row.dataset.loose) return;
+  row.querySelector(".msg-decide-loose")?.remove();
+  const box = row.querySelector<HTMLElement>(".msg-decide-box")!;
+  box.hidden = shown !== undefined;
+  if (!mine || shown === undefined) return void delete row.dataset.loose;
+  row.dataset.loose = shown;
+  const line = h("span", "msg-decide-loose inbox-note");
+  const words = mine.text.trim().split("\n")[0]!;
+  const again = h("button", "btn inbox-btn", "Answer again");
+  again.type = "button";
+  again.title = `Answer @${message.from}'s question with a reply`;
+  again.addEventListener("click", () => {
+    row.dataset.again = shown;
+    drawLoose(row, message);
+    box.querySelector("button")?.focus();
+  });
+  line.append(`You wrote “${words.length > 60 ? `${words.slice(0, 59)}…` : words}” `, ...mentionNodes(`#${mine.seq}`), " ", again);
+  row.prepend(line);
+}
+
 /** The same under the message in its room, kept while it waits: a redraw of the room does not take an answer being written. */
 export function roomDecide(message: Message): HTMLElement | undefined {
   if (!waitsForMyYes(message)) {
@@ -142,17 +203,19 @@ export function roomDecide(message: Message): HTMLElement | undefined {
     return undefined;
   }
   const row = rows.get(message.seq) ?? decideButtons(message);
+  drawLoose(row, message);
   rows.set(message.seq, row);
   return row;
 }
 const rows = new Map<number, HTMLElement>();
 
-/** A message of mine came: what it answers no longer asks. */
+/** A message of mine came, or changed: what it answers no longer asks. */
 export function yesGiven(mine: Message): void {
   if (mine.from !== state.me) return;
   const messages = state.caches.get(mine.conversationId)?.messages ?? [];
   for (const row of document.querySelectorAll<HTMLElement>("#message-list .msg-decide[data-decide]")) {
     const asked = messages.find((m) => String(m.seq) === row.dataset.decide);
     if (asked && !waitsForMyYes(asked)) row.remove();
+    else if (asked) drawLoose(row, asked);
   }
 }
