@@ -37,7 +37,7 @@ import { UpdateCheck, type UpdateCheckOptions } from "./update-check";
 import { redactActivity, type SocketData } from "./hub";
 import { resolveLanAddresses } from "./lan";
 import { editChecklist, getChecklist, pinChecklist, putChecklist, tickChecklist } from "./checklists";
-import { changeMessage, checkMisplaced, forwardMessage, getChainMessages, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_INSTRUCTIONS, MAX_RECEIPT_WAIT_MS, moveMessage, moveSummary, moveThread, ownThread, postBookmark, postHighlight, postMessage, postMissedCall, postOwnTask, postReaction, postRead, postTabs, recipientsFor, titleThread } from "./messages";
+import { changeMessage, checkMisplaced, forwardMessage, getChainMessages, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_INSTRUCTIONS, MAX_RECEIPT_WAIT_MS, moveMessage, moveSummary, moveThread, ownTasksFor, ownThread, postBookmark, postHighlight, postMessage, postMissedCall, postOwnTask, postReaction, postRead, postTabs, recipientsFor, titleThread } from "./messages";
 import { getHistory, getInbox, getSearch, getSent } from "./reading";
 import { ScheduleService } from "./schedule-routes";
 import { ScheduleExtension } from "./schedule-extension";
@@ -609,7 +609,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
         ...(viewer.kind === "human"
           ? {
               bookmarks: db.bookmarksOf(viewer.id),
-              ownTasks: db.ownTasksOf(viewer.id),
+              ownTasks: ownTasksFor(ctx, viewer.id),
               readMarks: db.readMarksOf(viewer.id),
               tabs: db.tabsOf(viewer.id),
               notifyFrom: db.getParticipant(viewer.id)?.settings.notifyFrom ?? { levels: {}, rev: 0 },

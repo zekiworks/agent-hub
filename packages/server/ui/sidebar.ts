@@ -149,11 +149,11 @@ dom.browseBtn.addEventListener("click", () => {
 function renderUnreadToggle(): void {
   dom.unreadBtn.classList.toggle("on", state.unreadOnly);
   dom.unreadBtn.setAttribute("aria-pressed", String(state.unreadOnly));
-  setIcon(dom.unreadBtn, "mail", state.unreadOnly ? "Only unread is on: rooms, projects and groups with nothing new are hidden · Show all" : undefined);
+  setIcon(dom.unreadBtn, "mail", state.unreadOnly ? "Only unread is on: rooms, projects and groups with nothing new and nothing in your inbox are hidden · Show all" : undefined);
   dom.unreadBtn.setAttribute("aria-label", "Only unread");
   dom.unreadBtn.title = state.unreadOnly
-    ? "Showing only conversations with unread messages — click to show all"
-    : "Only unread: show only conversations with unread messages";
+    ? "Showing only conversations with unread messages or something in your inbox — click to show all"
+    : "Only unread: show only conversations with unread messages or something in your inbox";
 }
 
 dom.unreadBtn.addEventListener("click", () => {

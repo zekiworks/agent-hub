@@ -99,6 +99,10 @@ button:disabled {
   height: 100vh;
   /* Phones: the visible height, which shrinks when the on-screen keyboard opens. */
   height: 100dvh;
+  /* The Workspace's own width (~420 px, or what it was dragged to: --ws-width, #10103), at most what leaves the
+     conversation its place (pane.ts widest): in a window made smaller since, it pushed the rail's Inbox, Bugs and
+     History out of the page (Ümit #49524). */
+  --ws-column: min(var(--ws-width, 420px), max(320px, 100vw - 700px));
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--rail-width);
   grid-template-rows: auto minmax(0, 1fr);
@@ -108,10 +112,9 @@ button:disabled {
   transition: grid-template-columns 180ms ease-out;
 }
 
-/* With the Workspace open (pane.ts), it takes its own width (~420 px, or what it was dragged to: --ws-width, #10103)
-   and the conversation the rest. */
+/* With the Workspace open (pane.ts), it takes its own width and the conversation the rest. */
 .app.with-pane {
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--ws-width, 420px) var(--rail-width);
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--ws-column) var(--rail-width);
   grid-template-areas:
     "top top top top"
     "side main doc rail";
@@ -125,7 +128,7 @@ button:disabled {
   }
 
   .app.sidebar-hidden.with-pane {
-    grid-template-columns: 0 minmax(0, 1fr) var(--ws-width, 420px) var(--rail-width);
+    grid-template-columns: 0 minmax(0, 1fr) var(--ws-column) var(--rail-width);
   }
 
   .app.sidebar-hidden .sidebar {

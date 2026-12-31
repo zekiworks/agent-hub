@@ -623,7 +623,8 @@ Top to bottom: two toggles, then the sections **Agents**, **People**,
 again (the fold is kept per browser).
 
 The toggles (Can #31850), each kept per browser: the closed envelope is **Only unread**, which hides the rooms,
-projects and groups with nothing new and, while on, says so; the leaf is **Minimal**, which shows every entry as its
+projects and groups with nothing new and nothing open in your Inbox (a task for you, a message waiting for your answer)
+and, while on, says so; the leaf is **Minimal**, which shows every entry as its
 name only, without its second line (an agent's folder and host, a room's members, the time of its last message).
 
 - **Agents:** an agent's row is your DM with it; it shows that DM's unread count, its folder and its tool. Offline

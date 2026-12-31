@@ -1481,6 +1481,8 @@ export interface BookmarkRequest {
  */
 export interface OwnTask {
   seq: number;
+  /** Where the message is, while the person may read it there. */
+  conversationId?: string;
   /** When it was taken as a task. */
   at: number;
   /** When it was marked done (absent while open). */

@@ -98,7 +98,9 @@ export const state = {
   urgent: new Map<string, number>(),
   /** Agents whose conversations the sidebar is limited to (all of them must be members). */
   filter: new Set<string>(),
-  /** Show only conversations with unread messages (the open one stays). Remembered in this browser. */
+  /** Conversations with a task given to me, or a message waiting for my answer (inbox.ts); my own tasks are in ownTasks. */
+  inInbox: new Set<string>(),
+  /** Show only conversations with unread messages or something in my Inbox (the open one stays). Remembered in this browser. */
   unreadOnly: localStorage.getItem(UNREAD_ONLY_KEY) === "1",
   /** Names only in the sidebar (Can #31850). Remembered in this browser. */
   minimal: localStorage.getItem(MINIMAL_KEY) === "1",
@@ -267,14 +269,20 @@ function hasOfflineAgent(conv: Conversation): boolean {
   });
 }
 
+/** Something in it is open in my Inbox: given to me, waiting for my answer, or taken as a task for myself. */
+function hasInInbox(id: string): boolean {
+  return state.inInbox.has(id) || state.ownTasks.some((task) => task.conversationId === id && task.doneAt === undefined);
+}
+
 /**
- * Agent filter: `@all` always passes, a group when every filtered agent is a member. Unread filter: unread or open.
+ * Agent filter: `@all` always passes, a group when every filtered agent is a member. Unread filter: unread, open, or
+ * with something in my Inbox (Ümit #49527).
  * Without "Include offline", conversations with an offline agent are hidden (the open one stays), but not rooms: a
  * room is a shared place of people and agents, and one agent going offline must not take it out of the list
  * (Ümit #11394).
  */
 export function passesFilter(conv: Conversation): boolean {
-  if (state.unreadOnly && (state.unread.get(conv.id) ?? 0) === 0 && !isCurrent(conv.id)) return false;
+  if (state.unreadOnly && (state.unread.get(conv.id) ?? 0) === 0 && !hasInInbox(conv.id) && !isCurrent(conv.id)) return false;
   if (!state.includeOffline && !isCurrent(conv.id) && !(conv.kind === "project" && conv.room) && hasOfflineAgent(conv)) return false;
   if (conv.kind === "all" || state.filter.size === 0) return true;
   return [...state.filter].every((id) => conv.members.includes(id));

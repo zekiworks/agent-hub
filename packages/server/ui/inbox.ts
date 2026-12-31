@@ -15,6 +15,7 @@ import { icon } from "./icons";
 import { renderMarkdown } from "./markdown";
 import { closePane, onWorkspaceChange, openPane, refreshPane, registerExtension, renderRail, savedState, saveState, tabShown, toggleGlobal, whenStateRestored } from "./pane";
 import { navigate, viewHash } from "./routing";
+import { renderSidebar } from "./sidebar";
 import { conversationTitle, state } from "./state";
 import { fetchMessage, markCommitLine, mentionNodes } from "./text";
 import { closeWindowButton } from "./dialogs";
@@ -39,6 +40,8 @@ let counts = { open: 0, unread: 0 };
 let visible = false;
 /** "Waiting for your answer", when the bus judges messages (a "needs" box) and has answered. */
 let waiting: NeedsResponse | undefined;
+/** Where the open tasks for me are. */
+let tasksIn: string[] = [];
 
 const LABEL: Record<Task["type"], string> = { task: "Task", approval: "Approval", bug: "Bug" };
 /** The models' names on the cards, by the short names their verdicts carry. */
@@ -50,13 +53,44 @@ function inWhere(conversation: Conversation): HTMLElement {
   return h("span", "inbox-where", ` in\u00a0${conversationTitle(state.conversations.get(conversation.id) ?? conversation).replace(/-/g, "\u2011")}`);
 }
 
+/** The rooms with something of my Inbox stay in the list with Only unread on (Ümit #49527). */
+function noteInInbox(): void {
+  const now = new Set([...tasksIn, ...(waiting?.items ?? []).map((item) => item.message.conversationId)]);
+  if (now.size === state.inInbox.size && [...now].every((id) => state.inInbox.has(id))) return;
+  state.inInbox = now;
+  if (state.unreadOnly) renderSidebar();
+}
+
+/** Numbers questions to the Hub: an answer that a later one's has overtaken knows less, and is dropped (Codex #49550). */
+class Turns {
+  private asked = 0;
+  private shown = 0;
+  /** Asks; the function returned says whether the answer still counts. */
+  next(): () => boolean {
+    const turn = ++this.asked;
+    return () => {
+      if (turn < this.shown) return false;
+      this.shown = turn;
+      return true;
+    };
+  }
+}
+const taskTurns = new Turns();
+const waitingTurns = new Turns();
+
 /** Fetches the counts for the button, and the list when the Inbox is open. */
 export async function refreshInbox(): Promise<void> {
   if (!state.me) return;
+  const counted = taskTurns.next();
   try {
     const [mine] = await Promise.all([api<TasksResponse>(`/api/tasks?box=mine&state=open`), fetchWaiting()]);
+    if (!counted()) return;
     counts = { open: mine.open, unread: mine.unread };
-    data = box === "mine" && !showClosed ? mine : await api<TasksResponse>(`/api/tasks?box=${box}&state=${showClosed ? "all" : "open"}`);
+    tasksIn = mine.messages.map((message) => message.conversationId);
+    noteInInbox();
+    const listed = box === "mine" && !showClosed ? mine : await api<TasksResponse>(`/api/tasks?box=${box}&state=${showClosed ? "all" : "open"}`);
+    if (!counted()) return;
+    data = listed;
   } catch {
     return; // offline: the button keeps its last state; the next frame or reload tries again
   }
@@ -213,11 +247,15 @@ export async function openTask(seq: number, tap: TaskTap = {}): Promise<void> {
 
 /** "Waiting for your answer" from the bus; nothing when it has no needs box. */
 async function fetchWaiting(): Promise<void> {
+  const counted = waitingTurns.next();
   if (!Object.values(state.boxes).includes("needs")) {
-    waiting = undefined;
-    return;
+    if (counted()) waiting = undefined;
+    return noteInInbox();
   }
-  waiting = await api<NeedsResponse>(`/api/needs?from=${encodeURIComponent(state.me)}`);
+  const answer = await api<NeedsResponse>(`/api/needs?from=${encodeURIComponent(state.me)}`);
+  if (!counted()) return;
+  waiting = answer;
+  noteInInbox();
 }
 
 /** The list changed on the bus (a model marked a message; you answered or dismissed one): only it is fetched again. */
@@ -259,6 +297,7 @@ export async function setOwnTask(seq: number, taskState: "open" | "done" | "none
 /** My list as the bus has it now (my answer, or another of my pages changed it). */
 export function ownTasksChanged(ownTasks: OwnTask[]): void {
   state.ownTasks = ownTasks;
+  if (state.unreadOnly) renderSidebar();
   renderRail();
   refreshPane("inbox");
   for (const button of document.querySelectorAll<HTMLButtonElement>(".msg-owntask-btn")) drawOwnTaskButton(button);
@@ -375,6 +414,7 @@ async function dismissWaiting(seq: number, reason: "read" | "needed" | "not-need
         reason === "read" ? list.filter((item) => item.message.seq !== seq) : list.map((item) => (item.message.seq === seq ? { ...item, label: reason } : item));
       waiting = { ...waiting, items: update(waiting.items), candidates: update(waiting.candidates) };
     }
+    noteInInbox();
     renderRail();
     refreshPane("inbox");
   } catch (error) {
@@ -461,6 +501,7 @@ async function clearWaiting(button: HTMLButtonElement): Promise<void> {
   try {
     await postJson("/api/needs/dismiss", { from: state.me, seqs, reason: "read" });
     waiting = { ...waiting, items: [], candidates: [] };
+    noteInInbox();
     renderRail();
     refreshPane("inbox");
   } catch (error) {
