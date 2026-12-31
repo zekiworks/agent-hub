@@ -238,6 +238,22 @@ test("agent-hub add-person while the Hub runs: their sign-in link works at once,
   expect(((await call("/api/state", undefined, carol.session)).body.humans as string[]).sort()).toEqual(["carol", "dana", "erik", "uma"]);
 });
 
+test("agent-hub add-person waits while the running Hub writes: it does not fail with \"database is locked\"", async () => {
+  start();
+  const file = path.join(dataDir, "message-bus.sqlite");
+  const hold = `const db = new (require("bun:sqlite").Database)(process.argv[1]); db.exec("BEGIN IMMEDIATE"); console.log("held"); await Bun.sleep(400); db.exec("COMMIT");`;
+  const writer = Bun.spawn([process.execPath, "-e", hold, file], { stdout: "pipe", stderr: "inherit" });
+  await writer.stdout.getReader().read();
+  const db = new Database(file, { strict: true });
+  try {
+    db.exec("PRAGMA busy_timeout = 5000;");
+    expect(addPerson(db, "dana")).toEqual({ id: "dana", added: true });
+  } finally {
+    db.close();
+  }
+  expect(await writer.exited).toBe(0);
+});
+
 test("agent-hub add-person refuses, changing nothing, an agent, an agent's old name, a built-in id and a name the Hub would read otherwise", () => {
   start();
   const db = new Database(path.join(dataDir, "message-bus.sqlite"), { strict: true });
