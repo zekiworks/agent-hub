@@ -10,7 +10,7 @@
 // A room's call (Can #40096, experimental) rings the room's people, and any of them may join it while it runs. What is
 // said is written into the room (call-text.ts), which the prompt and the call say; it is never put together with a call
 // between people, of which nothing is written down. The caller picks whom it rings and which of the room's agents listen
-// (Ümit #40622); with an agent listening one person alone is a call too.
+// (Ümit #40622); with an agent listening one person alone is a call too, unless the others have left it (Can #49950).
 //
 // Cameras: the page that has a person's sound may show their camera too, on a channel of its own (WS /ws/call-video), so
 // that no picture is in the way of the sound. Pictures are passed on as they come and never kept: a page gets a few at a
@@ -199,6 +199,8 @@ interface Call {
   /** Writes a room's call down, once two are in it or an agent listens. */
   text?: CallText;
   listening: string[];
+  /** Someone who was in it with others has left: one person left over ends it then, though agents listen (Can #49950). */
+  parted?: boolean;
   /** Reads the listening agents' answers aloud, unless its people turned that off. */
   voice?: CallVoice;
 }
@@ -580,6 +582,8 @@ export class Calls {
     if (!call || !seat) return;
     call.text?.pause(person);
     call.seats.delete(person);
+    // One whose page never connected was not there.
+    if (call.seats.size > 0 && seat.session !== undefined) call.parted = true;
     call.version++;
     for (const other of call.seats.values()) other.open.delete(seat.entry);
     this.drop(call, seat, CALL_CLOSED.over);
@@ -1243,10 +1247,10 @@ export class Calls {
     }
   }
 
-  /** After a step: tells everyone in `call` (`notice` to `whom`), or ends it when one is left who rings nobody and no agent listens. */
+  /** After a step: tells everyone in `call` (`notice` to `whom`), or ends it when one is left who rings nobody, unless they called agents and nobody else has been in it. */
   private finish(call: Call, notice: string | undefined, whom: string[]): void {
     if (!this.calls.has(call)) return;
-    const over = call.seats.size === 0 || (call.seats.size < 2 && call.listening.length === 0 && ![...this.rings.values()].some((r) => r.call === call));
+    const over = call.seats.size === 0 || (call.seats.size < 2 && (call.parted || call.listening.length === 0) && ![...this.rings.values()].some((r) => r.call === call));
     const people = this.people(call);
     if (over) {
       this.calls.delete(call);
@@ -1258,6 +1262,8 @@ export class Calls {
     }
     for (const person of people) this.tell([person], whom.includes(person) ? `${notice ?? ""}${over && call.since !== undefined ? " The call ended." : ""}`.trim() || undefined : undefined);
     if (!over) this.tellRung(call);
+    // Also when a ring nobody answered ended it: its room would go on offering Join.
+    else if (call.room) this.tellRooms();
   }
 
   /** The people of rooms whose call began, ended or changed hands see it, to join it. */

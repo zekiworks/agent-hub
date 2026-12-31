@@ -173,7 +173,9 @@ browserTest("while a call runs, whoever is not in it sees Join with its time, wh
     expect(await zarife.page.locator("#conv-in-call").innerText()).toMatch(/^(can and umit|umit and can) are in a call\. zeki is listening\.$/);
 
     await can.page.getByRole("button", { name: "Hang up this room's call" }).click();
-    await umit.page.locator("#call-feed").getByRole("button", { name: "Hang up" }).tap();
+    // She is the only one left: it ends for her too, though zeki listens (Can #49950), and says so.
+    await umit.page.getByText("can left. The call ended.").locator("visible=true").first().waitFor({ timeout: 5000 });
+    await umit.page.locator("#call-feed").getByRole("button", { name: "Hang up" }).waitFor({ state: "hidden", timeout: 5000 });
     await callButton(zarife.page).waitFor({ timeout: 5000 });
     await can.page.evaluate((id) => void (location.hash = `#/c/${id}`), quiet);
     await callButton(can.page).waitFor({ timeout: 5000 });

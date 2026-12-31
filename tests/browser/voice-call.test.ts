@@ -1091,6 +1091,11 @@ browserTest("📞 asks whom to ring and which agents listen; everyone sees who l
     // narrow phone.
     await zarife.page.goto(`${hub.url}/#/c/${room}`);
     await button(zarife.page, "Join the call in this room").getByText("Join").waitFor({ timeout: 10_000 });
+    if (process.env.SHOTS) await zarife.page.screenshot({ path: `${process.env.SHOTS}/join-computer.png` });
+    // She joins, so that he is not the only one left when umit goes, which would end it (Can #49950).
+    await button(zarife.page, "Join the call in this room").click();
+    await zarife.page.getByRole("dialog").filter({ hasText: "Join the call in #picks?" }).getByRole("button", { name: "Join" }).click({ timeout: 5000 });
+    await button(zarife.page, "Hang up this room's call").waitFor({ timeout: 10_000 });
     await umit.page.locator("#call-feed").getByRole("button", { name: "Hang up" }).tap();
     const join = button(umit.page, "Join the call in this room");
     for (const width of [390, 340]) {
@@ -1102,7 +1107,6 @@ browserTest("📞 asks whom to ring and which agents listen; everyone sees who l
       expect(await umit.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       if (process.env.SHOTS) await umit.page.screenshot({ path: `${process.env.SHOTS}/join-${width}.png` });
     }
-    if (process.env.SHOTS) await zarife.page.screenshot({ path: `${process.env.SHOTS}/join-computer.png` });
     await join.tap();
     const joining = umit.page.getByRole("dialog").filter({ hasText: "Join the call in #picks?" }).getByRole("button", { name: "Join" });
     await joining.waitFor({ timeout: 5000 });
@@ -1113,7 +1117,7 @@ browserTest("📞 asks whom to ring and which agents listen; everyone sees who l
     await umit.page.locator("#call-feed").getByRole("button", { name: "Hang up" }).click({ timeout: 10_000, trial: true });
 
     // An answer in the call's thread is heard, and the line says whose it is (Chrome's test microphones, which beep, off).
-    for (const { page } of [can, umit]) await button(page, "Turn your microphone off").locator("visible=true").first().click();
+    for (const { page } of [can, umit, zarife]) await button(page, "Turn your microphone off").locator("visible=true").first().click();
     const opening = Number(await can.page.locator("#message-list li", { hasText: "can started a call in this room" }).first().getAttribute("data-seq"));
     await codex.connection.write({ replyToSeq: opening }, "It is live.", { wake: [] });
     await can.page.locator(".call-ears", { hasText: "🔊 codex" }).first().waitFor({ timeout: 10_000 });
