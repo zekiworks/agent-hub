@@ -121,7 +121,7 @@ browserTest("a commit notice's first line is monospace on a yellow band across t
     const seq = Number(await notice(page, "#message-list").evaluate((text) => text.closest(".msg")?.getAttribute("data-seq")));
     await post(hub, "/api/own-tasks", "carol", { from: "carol", seq, state: "open" });
     await page.getByRole("button", { name: /^Your inbox/ }).locator("visible=true").first().click({ timeout: 10_000 });
-    expectCommitLine(await looks(page.locator(".inbox-item .inbox-text", { hasText: "commit> 3bdeca5" })));
+    expectCommitLine(await looks(page.locator(".inbox-item .msg-text", { hasText: "commit> 3bdeca5" })));
     expectCommitLine(await looks(await openBugPage(page)));
     expect(errors).toEqual([]);
   } finally {

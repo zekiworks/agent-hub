@@ -1209,8 +1209,10 @@ button:disabled {
 }
 
 /* An attached HTML page, shown as the page in a sandboxed frame (files.ts; Can #19381). White like a browser tab, since
-   the page sets its own colours or none. */
+   the page sets its own colours or none. Its colour scheme is light like that white: a page that follows the device then
+   brings its own dark ground, or stays light; in this dark site's scheme its white text stood on the white (Can #49624). */
 .doc-frame {
+  color-scheme: light;
   display: block;
   width: 100%;
   height: calc(100vh - 160px);
@@ -2173,6 +2175,48 @@ button:disabled {
   margin-top: 6px;
 }
 
+/* The message on a card as its room draws it, its icons in a row under it, always in sight (Ümit #49553). */
+.inbox-message {
+  margin: 0;
+  padding: 0;
+}
+.inbox-message > .msg {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.inbox-message > .msg > .msg-actions {
+  position: static;
+  display: flex;
+  row-gap: 4px;
+  justify-content: flex-start;
+  margin-top: 6px;
+  opacity: 1;
+  pointer-events: auto;
+}
+.inbox-message .msg-actions-extra {
+  justify-items: start;
+}
+.inbox-message .msg-action-btn {
+  box-shadow: none;
+}
+/* ✓ Approve and ✕ Deny under a message that asks me for a yes (decide.ts; Ümit #49552). */
+.msg-decide {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+/* Only there to switch all of it off at once while my answer is on its way. */
+.msg-decide-box {
+  display: contents;
+}
+.msg-decide > .task-evidence {
+  flex: 1 1 100%;
+}
 .inbox-btn {
   padding: 3px 10px;
   font-size: 13px;

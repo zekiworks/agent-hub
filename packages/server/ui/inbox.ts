@@ -14,10 +14,12 @@ import { h } from "./html";
 import { icon } from "./icons";
 import { renderMarkdown } from "./markdown";
 import { closePane, onWorkspaceChange, openPane, refreshPane, registerExtension, renderRail, savedState, saveState, tabShown, toggleGlobal, whenStateRestored } from "./pane";
+import { renderElsewhere } from "./render";
 import { navigate, viewHash } from "./routing";
 import { renderSidebar } from "./sidebar";
 import { conversationTitle, state } from "./state";
-import { fetchMessage, markCommitLine, mentionNodes } from "./text";
+import { fetchMessage, mentionNodes } from "./text";
+import { decideButtons, waitsForMyYes } from "./decide";
 import { closeWindowButton } from "./dialogs";
 import { dictated } from "./dictate";
 
@@ -254,7 +256,9 @@ async function fetchWaiting(): Promise<void> {
   }
   const answer = await api<NeedsResponse>(`/api/needs?from=${encodeURIComponent(state.me)}`);
   if (!counted()) return;
-  waiting = answer;
+  // A task or an approval for me is on a card of its own already, and decided it waits for nothing (seen with Codex #49709).
+  const mine = ({ message }: NeedsResponse["items"][number]): boolean => !!message.task?.assignees.some((a) => a.id === state.me);
+  waiting = { ...answer, items: answer.items.filter((item) => !mine(item)), candidates: answer.candidates.filter((item) => !mine(item)) };
   noteInInbox();
 }
 
@@ -331,6 +335,27 @@ export function ownTaskButton(seq: number): HTMLButtonElement {
   return button;
 }
 
+/**
+ * `message` on an Inbox card as its room draws it, with all its icons, in sight (Ümit #49553: Copy was missing); the
+ * card says itself whose it is, where, and what became of it.
+ */
+function inboxMessage(message: Message): HTMLElement {
+  const li = renderElsewhere(message);
+  for (const part of li.querySelectorAll(":scope > :is(.msg-head, .msg-quote, .msg-task, .msg-receipts, .msg-decide, .msg-forwards)")) part.remove();
+  // Reply leaves the Inbox as its other ways to the room do, with the way back on a phone.
+  const reply = li.querySelector<HTMLButtonElement>(".msg-reply-btn");
+  if (reply) {
+    const mine = reply.cloneNode(true) as HTMLButtonElement;
+    mine.addEventListener("click", () => replyTo(message));
+    reply.replaceWith(mine);
+  }
+  const list = h("ol", "message-list inbox-message");
+  list.append(li);
+  const text = h("div", "inbox-text");
+  text.append(list);
+  return text;
+}
+
 /** "Your own tasks" at the top of "For me": open ones, and done ones with "closed too". False when there are none. */
 function renderOwnTasks(root: HTMLElement): boolean {
   const shown = state.ownTasks.filter((t) => showClosed || t.doneAt === undefined);
@@ -373,7 +398,7 @@ function renderOwnTasks(root: HTMLElement): boolean {
     void fetchMessage(own.seq).then(
       ({ message, conversation }) => {
         from.replaceChildren(...mentionNodes(` #${own.seq} from @${message.from}`), inWhere(conversation));
-        text.replaceChildren(...preview(message));
+        text.replaceChildren(...inboxMessage(message).childNodes);
       },
       (error) => (text.textContent = `(${errorText(error)})`)
     );
@@ -435,7 +460,7 @@ function waitingCard(item: NeedsResponse["items"][number], byId: Map<string, Con
   card.tabIndex = 0;
   card.title = `Open message #${message.seq}`;
   card.addEventListener("click", (event) => {
-    if ((event.target as Element).closest("button, a, input")) return;
+    if ((event.target as Element).closest("button, a, input, textarea, audio, video, summary, .msg-actions, .msg-decide, .msg-edit, .msg-delete-ask")) return;
     openWaiting(message.seq);
   });
   card.addEventListener("keydown", (event) => {
@@ -453,8 +478,7 @@ function waitingCard(item: NeedsResponse["items"][number], byId: Map<string, Con
   head.append(modelMarks(verdicts), ...mentionNodes(` #${message.seq} from @${message.from}`));
   if (conversation) head.append(inWhere(conversation));
   head.append(h("span", "inbox-when", ` · ${dateTime(message.createdAt)}`));
-  const text = h("div", "inbox-text");
-  text.append(...preview(message));
+  const text = inboxMessage(message);
   const actions = h("div", "inbox-actions needs-actions");
   const button = (label: string, className: string, title: string, run: () => void) => {
     const value = h("button", `btn inbox-btn ${className}`, label);
@@ -477,9 +501,7 @@ function waitingCard(item: NeedsResponse["items"][number], byId: Map<string, Con
     rate("✓", "needed", "needs-rating-needed", "Needed my answer: positive training label");
     rate("✕", "not-needed", "needs-rating-not-needed", "Did not need my answer: negative training label");
   }
-  button("↩", "", "Reply in its conversation", () => replyTo(message));
-  // Keep it as a task of mine, like "Task for me" on the message itself (Ümit #20513).
-  actions.append(ownTaskButton(message.seq));
+  if (waitsForMyYes(message)) actions.append(decideButtons(message, () => void refreshWaiting()));
   if (label) note.textContent = "Saved for training";
   actions.append(note);
   card.append(close, head, text, actions);
@@ -591,15 +613,6 @@ function inline(text: string): Node[] {
   return nodes.length === 1 && only instanceof HTMLElement && only.classList.contains("md-p") ? Array.from(only.childNodes) : nodes;
 }
 
-/**
- * A message's text on an Inbox card: its first 600 characters, inline; a commit> notice's first line on its band, as in
- * its conversation (Can #35779, Codex #35933: a commit notice taken as My task showed it plain).
- */
-function preview(message: Message): Node[] {
-  const body = message.deletedAt ? (message.deletedBy ? `(message deleted by @${message.deletedBy})` : "(message deleted)") : message.text;
-  return markCommitLine(inline(body.length > 600 ? `${body.slice(0, 599)}…` : body), message);
-}
-
 /** "@beta: accepted · @carol: open", each state its colour. */
 export function taskStates(task: Task): HTMLElement {
   const line = h("span", "task-states");
@@ -614,6 +627,26 @@ export function taskStates(task: Task): HTMLElement {
   return line;
 }
 
+/**
+ * An open approval for me, decided under its own message (Ümit #49552): what it is asked for, ✓ Approve and ✕ Deny, as
+ * on its card. Kept while it stays as it is, so that a redraw of the room does not take a reason being written.
+ */
+export function approvalButtons(message: Message): HTMLElement | undefined {
+  const mine = message.task?.type === "approval" && !message.deletedAt ? message.task.assignees.find((a) => a.id === state.me) : undefined;
+  if (!mine || (mine.state !== "open" && mine.state !== "accepted")) {
+    approvals.delete(message.seq);
+    return undefined;
+  }
+  const old = approvals.get(message.seq);
+  if (old) return old;
+  const card = renderCard(message, undefined, { as: "mine", full: true, inRoom: true });
+  const row = h("div", "msg-decide");
+  row.append(...card.querySelectorAll<HTMLElement>(":scope > .task-evidence, :scope > .inbox-actions"));
+  approvals.set(message.seq, row);
+  return row;
+}
+const approvals = new Map<number, HTMLElement>();
+
 /** The line under a task message in the conversation: "Approval · @can: open"; a bug's: "Bug · P1 · open · @alpha". */
 export function renderTaskBadge(message: Message): HTMLElement | null {
   if (!message.task) return null;
@@ -624,8 +657,12 @@ export function renderTaskBadge(message: Message): HTMLElement | null {
 }
 
 /** A task's card: in the Inbox, of its box; `as`, `full` (its whole text), `after` (a step done) and `leave` (↩ went to
- * its conversation) for one shown on its own (openTask). */
-function renderCard(message: Message, conversation: Conversation | undefined, opts: { as?: Box; full?: boolean; after?: () => void; leave?: () => void } = {}): HTMLElement {
+ * its conversation) for one shown on its own (openTask); `inRoom`: only to decide it, under its message (approvalButtons). */
+function renderCard(
+  message: Message,
+  conversation: Conversation | undefined,
+  opts: { as?: Box; full?: boolean; inRoom?: boolean; after?: () => void; leave?: () => void } = {}
+): HTMLElement {
   const as = opts.as ?? box;
   const task = message.task as Task;
   const card = h("li", "inbox-item");
@@ -634,9 +671,9 @@ function renderCard(message: Message, conversation: Conversation | undefined, op
   head.append(...mentionNodes(` #${message.seq} from @${message.from}`));
   if (conversation) head.append(inWhere(conversation));
   head.append(h("span", "inbox-when", ` · ${dateTime(message.createdAt)}`));
-  const text = h("div", "inbox-text");
-  // Whole on its own (Codex #33407: a condition at its end must be read before deciding); shortened in the list.
-  text.append(...inline(!opts.full && message.text.length > 600 ? `${message.text.slice(0, 599)}…` : message.text));
+  // Whole on its own (Codex #33407: a condition at its end must be read before deciding).
+  const text = opts.full ? h("div", "inbox-text") : inboxMessage(message);
+  if (opts.full) text.append(...inline(message.text));
   const actions = h("div", "inbox-actions");
   const note = h("span", "inbox-note");
   const button = (label: string, title: string, run: () => void) => {
@@ -672,7 +709,7 @@ function renderCard(message: Message, conversation: Conversation | undefined, op
     input.focus();
   };
   if (as === "mine" && mine && live(mine.state)) {
-    if (mine.state === "open") button("On it", "Accept: you are working on it", () => void step(message, "accept", note, undefined, opts.after));
+    if (mine.state === "open" && !opts.inRoom) button("On it", "Accept: you are working on it", () => void step(message, "accept", note, undefined, opts.after));
     const done = task.type === "approval" ? "✓ Approve" : task.bug ? "✓ Fixed" : "✓ Done";
     button(done, task.type === "approval" ? "Approve (signed in: it counts)" : task.bug ? "Mark the bug fixed" : "Mark it done", () => void step(message, "done", note, undefined, opts.after));
     const deny = task.type === "approval" ? "✕ Deny" : task.bug ? "✕ Won't fix" : "✕ Reject";
@@ -682,10 +719,13 @@ function renderCard(message: Message, conversation: Conversation | undefined, op
   if (as === "assigned" && !task.bug && task.assignees.some((a) => live(a.state))) {
     button("Withdraw", "Take the task back", () => withReason("withdraw", "Withdraw"));
   }
-  button("↩", "Reply to it in its conversation (quotes it)", () => {
-    opts.leave?.();
-    replyTo(message);
-  });
+  // In the list and in the room, the message's own icons have Reply.
+  if (opts.full && !opts.inRoom) {
+    button("↩", "Reply to it in its conversation (quotes it)", () => {
+      opts.leave?.();
+      replyTo(message);
+    });
+  }
   actions.append(note);
   card.classList.toggle("inbox-unread", as === "mine" && mine?.readAt === undefined);
   const states = task.bug ? h("span", "task-states", message.ext?.task?.label.replace(/^Bug · /, "") ?? "") : taskStates(task);

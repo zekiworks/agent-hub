@@ -143,24 +143,24 @@ dom.browseBtn.addEventListener("click", () => {
 });
 
 /**
- * Only unread as a closed envelope (Can #31850). On, it still says in words what it hides (Ümit #19155: rooms with
- * nothing unread vanished unnoticed).
+ * Only unread, in the Tools menu: as a closed envelope above the list it was taken for the Inbox (Ümit #49554). On, the
+ * list says in words what it leaves out (Ümit #19155: rooms with nothing unread vanished unnoticed).
  */
 function renderUnreadToggle(): void {
-  dom.unreadBtn.classList.toggle("on", state.unreadOnly);
-  dom.unreadBtn.setAttribute("aria-pressed", String(state.unreadOnly));
-  setIcon(dom.unreadBtn, "mail", state.unreadOnly ? "Only unread is on: rooms, projects and groups with nothing new and nothing in your inbox are hidden · Show all" : undefined);
-  dom.unreadBtn.setAttribute("aria-label", "Only unread");
-  dom.unreadBtn.title = state.unreadOnly
-    ? "Showing only conversations with unread messages or something in your inbox — click to show all"
-    : "Only unread: show only conversations with unread messages or something in your inbox";
+  dom.unreadBtn.setAttribute("aria-checked", String(state.unreadOnly));
+  dom.unreadBtn.textContent = `${state.unreadOnly ? "✓ " : ""}Only unread in the list`;
+  dom.unreadBtn.title = "Leave out rooms, projects and groups with nothing new and nothing in your inbox";
+  dom.unreadOn.hidden = !state.unreadOnly;
+  dom.unreadOn.textContent = "Only unread is on: rooms, projects and groups with nothing new and nothing in your inbox are hidden · Show all";
 }
 
-dom.unreadBtn.addEventListener("click", () => {
+function toggleUnreadOnly(): void {
   state.unreadOnly = !state.unreadOnly;
   localStorage.setItem(UNREAD_ONLY_KEY, state.unreadOnly ? "1" : "0");
   renderSidebar();
-});
+}
+dom.unreadBtn.addEventListener("click", toggleUnreadOnly);
+dom.unreadOn.addEventListener("click", toggleUnreadOnly);
 
 /** Minimal (Can #31850): every entry its name only, without the second line (folder and host, members, time). */
 function renderMinimalToggle(): void {

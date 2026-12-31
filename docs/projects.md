@@ -618,14 +618,14 @@ their messages notify you: as phone and desktop notifications and as banners on 
 
 ## Sidebar
 
-Top to bottom: two toggles, then the sections **Agents**, **People**,
+Top to bottom: a toggle, then the sections **Agents**, **People**,
 **Rooms**, **Projects** and **Groups**. A click on the title of Agents, People, Projects or Groups folds it or opens it
 again (the fold is kept per browser).
 
-The toggles (Can #31850), each kept per browser: the closed envelope is **Only unread**, which hides the rooms,
-projects and groups with nothing new and nothing open in your Inbox (a task for you, a message waiting for your answer)
-and, while on, says so; the leaf is **Minimal**, which shows every entry as its
-name only, without its second line (an agent's folder and host, a room's members, the time of its last message).
+The leaf at the top is **Minimal** (Can #31850): every entry shows as its name only, without its second line (an agent's
+folder and host, a room's members, the time of its last message). **Tools → Only unread in the list** hides the rooms,
+projects and groups with nothing new and nothing open in your Inbox (a task for you, a message waiting for your answer);
+while it is on, a line above the list says so, and a click on it shows all again. Both are kept per browser.
 
 - **Agents:** an agent's row is your DM with it; it shows that DM's unread count, its folder and its tool. Offline
   agents show with the crossed-out cloud beside the title.

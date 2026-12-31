@@ -1,5 +1,5 @@
-// The sidebar's Only unread and Minimal toggles (Can #31850): icons (a closed envelope, a leaf) beside each other;
-// Minimal shows every entry as its name only, without the second line (an agent's folder and host, a room's members),
+// The sidebar's Minimal toggle (Can #31850), a leaf, and Only unread, in the Tools menu: as an envelope above the list it
+// was taken for the Inbox (Ümit #49554). Minimal shows every entry as its name only, without the second line (an agent's folder and host, a room's members),
 // and is remembered in this browser.
 import { afterAll, beforeAll, expect } from "bun:test";
 import { browserTest, closeBrowser, openSite } from "../support/browser";
@@ -25,13 +25,11 @@ browserTest("Minimal leaves every sidebar entry its name only, and stays on afte
   const { page, context, errors } = await openSite(hub, { width: 1280 });
   try {
     const sidebar = page.locator("aside.sidebar");
-    const unread = sidebar.getByRole("button", { name: "Only unread", exact: true });
     const minimal = sidebar.getByRole("button", { name: "Minimal", exact: true });
     await minimal.waitFor({ timeout: 10_000 });
-    // Icons, not words, while off; both on one row.
-    expect((await unread.innerText()).trim()).toBe("");
+    // An icon, not words; the only one there.
     expect((await minimal.innerText()).trim()).toBe("");
-    expect(Math.abs((await unread.boundingBox())!.y - (await minimal.boundingBox())!.y)).toBeLessThan(4);
+    expect(await sidebar.locator(".side-unread-row button:visible").count()).toBe(1);
 
     const agentDetail = sidebar.getByText("build-box", { exact: false }).first();
     const roomDetail = sidebar.getByText(/\d+ members?/).first();
@@ -53,9 +51,19 @@ browserTest("Minimal leaves every sidebar entry its name only, and stays on afte
     await minimal.click();
     await sidebar.getByText("build-box", { exact: false }).first().waitFor();
 
-    // Only unread on still says what it hides.
+    // Only unread is in Tools; on, the list says what it hides, and a click there shows all again.
+    const tools = page.getByRole("button", { name: "Tools", exact: true });
+    const unread = page.getByRole("menuitemcheckbox", { name: /Only unread/ });
+    await tools.click();
+    expect(await unread.getAttribute("aria-checked")).toBe("false");
     await unread.click();
-    await unread.getByText(/Only unread is on/).waitFor();
+    const on = sidebar.getByText(/Only unread is on/);
+    await on.waitFor();
+    await tools.click();
+    expect(await unread.getAttribute("aria-checked")).toBe("true");
+    await page.keyboard.press("Escape");
+    await on.click();
+    await on.waitFor({ state: "hidden" });
     expect(errors).toEqual([]);
   } finally {
     await context.close();
