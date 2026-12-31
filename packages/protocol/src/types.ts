@@ -2275,6 +2275,8 @@ export type HumanRole = (typeof HUMAN_ROLES)[number];
 export interface ReviewSettings {
   reviewers: string[];
   models: string[];
+  /** Agents that check a request for a person's yes before it is answered (Ümit #50046); no model is asked about it. */
+  checkers: string[];
 }
 
 /** A decision model the review extension offers by name (Ümit #20811, #20816), and whether it answers now. */
@@ -2291,9 +2293,10 @@ export interface ReviewSettingsResponse {
   available?: ReviewModel[];
 }
 
-/** POST /api/conversations/:id/review: a person who is a member sets the whole list of reviewers and models. */
-export interface ReviewSettingsRequest extends ReviewSettings {
+/** POST /api/conversations/:id/review: a member who is a person sets the lists; without `checkers` those stay as they are. */
+export interface ReviewSettingsRequest extends Omit<ReviewSettings, "checkers"> {
   from: string;
+  checkers?: string[];
 }
 
 /**
@@ -2326,6 +2329,8 @@ export interface BoxReviewBody {
   kind: "review";
   conversation: { id: string; kind: ConversationKind; name?: string; title?: string; members: string[] };
   message: { seq: number; from: string; text: string };
+  /** The people whose yes the message asks for (Ümit #50046). */
+  asks?: string[];
 }
 
 /**
@@ -2335,6 +2340,8 @@ export interface BoxReviewBody {
 export interface BoxReviewResponse {
   reviewers: string[];
   text?: string;
+  /** To a message that `asks`: who may check it here, in order; then no model was asked about it. */
+  checkers?: string[];
 }
 
 /**

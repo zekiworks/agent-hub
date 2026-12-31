@@ -173,6 +173,11 @@ export class Hub {
     return record.kind === "agent" || this.humans.has(record.id) ? record : null;
   }
 
+  /** Agent `id` has a live connection. */
+  isConnected(id: string): boolean {
+    return (this.agentSockets.get(id)?.size ?? 0) > 0;
+  }
+
   knownIds(): string[] {
     return this.knownRecords().map((p) => p.id);
   }

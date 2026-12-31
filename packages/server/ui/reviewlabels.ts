@@ -4,7 +4,7 @@
 // One answer per person and message, changed with the other button and taken back with the same one; the review
 // extension keeps them beside the models' decisions (GET/POST /api/conversations/:id/review/labels). Nothing is posted
 // and nobody is woken.
-import { SYSTEM_AGENT_ID, type Message, type ReviewLabel, type ReviewLabelsResponse } from "@agent-bus/protocol";
+import { isCheckNotice, SYSTEM_AGENT_ID, type Message, type ReviewLabel, type ReviewLabelsResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { errorText } from "./format";
 import { h } from "./html";
@@ -66,7 +66,7 @@ async function saveLabel(conversationId: string, seq: number, label: ReviewLabel
 export function noticeRating(message: Message): HTMLElement | undefined {
   const seq = message.quote?.seq;
   // One that moved to another room is no longer this room's to judge (Ümit #40716).
-  if (message.from !== SYSTEM_AGENT_ID || message.systemSource !== "review" || seq === undefined || message.quote?.moved === "room" || message.deletedAt) return undefined;
+  if (message.from !== SYSTEM_AGENT_ID || message.systemSource !== "review" || seq === undefined || message.quote?.moved === "room" || message.deletedAt || isCheckNotice(message.text)) return undefined;
   let room = roomOf(message.conversationId);
   if (!room) return undefined;
   const row = h("div", "inbox-actions needs-actions review-rating");

@@ -384,7 +384,15 @@ wake list (`Message.wake`) get a turn for it, the others take it in at their nex
   models answered gets no notice. The notice is a reply, so with Threads on it sits
   in the flagged message's thread, not in the room's own list. Review is set per room: a room without a Review section
   filled in gets no notices.
-  API: GET/POST /api/conversations/:id/review {from, reviewers, models}.
+  **Who checks a request for a yes** (Ümit #50046), in the same section, needs no model: when an agent asks one of the
+  room's people for a yes, in words or with a filed approval, the first agent of that list who is in the room, connected and
+  did not ask itself is woken to check it, out of the same wake budget. Its reply begins with "✓ Review approved" or
+  "✕ Changes needed"; that stands under the request, in the room and in the Inbox, above ✓ Approve and ✕ Deny. It is a
+  review: only the person approves, and may do so before it is there. If the request is edited or moved to
+  another room, it is checked again, and nothing said before of it goes along. With
+  none of them in the room the request says "Not reviewed" and its writer is told. A checker's answer, and a person's
+  "Approved", start no check. A room that did not choose has the extension's `REVIEW_CHECKERS=codex,zeki`, else nobody.
+  API: GET/POST /api/conversations/:id/review {from, reviewers, models, checkers?}.
   To measure the models (Can #23788, #23790), the room's people grade them, each for themselves: ✓ (right to flag) or
   ✕ (no review needed) under a notice, and **Should have been reviewed** (⚑, in a message's ⋯) on one that got none.
   A click on the other button changes the answer, on the same one takes it back; nothing is posted and nobody is

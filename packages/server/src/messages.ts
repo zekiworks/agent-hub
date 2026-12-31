@@ -1373,6 +1373,7 @@ export async function changeMessage(ctx: BusContext, req: Request, seq: number, 
     ctx.hub.messageChanged(ctx.db.getMessage(seq) ?? message, conversation);
   }
   const changed = ctx.db.getMessage(seq) ?? message;
+  ctx.review?.onChanged(changed, conversation);
   // The task extension keeps a copy of a bug's message for the Inbox: give it the new text.
   if (changed.task && action === "edit") await ctx.extensions?.posted({ message: changed, conversation });
   return { message: changed };
@@ -1616,7 +1617,8 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
  * message they now answer) reaches people who may not read that room (Codex #34321). And the answers any of them left
  * behind earlier or now: how far it moved shows in their quotes (Quote.moved; Ümit #40716).
  */
-function tellMoved({ db, hub }: BusContext, moved: readonly number[], from: Conversation, to: Conversation): void {
+function tellMoved({ db, hub, review }: BusContext, moved: readonly number[], from: Conversation, to: Conversation): void {
+  if (to.id !== from.id) review?.onMoved(moved, to);
   for (const n of moved) {
     const message = db.getMessage(n);
     if (!message) continue;

@@ -60,7 +60,8 @@ both of the last two from one LFM3-Audio address.
   to every model: does it need a review (a design decision, an impactful claim or decision)? When most of the models
   that answered say yes (2 of 3, 2 of 2 or 1 of 1; with two models, 1 yes and 1 no is not most, so no notice), @system replies to the message with a "review>" notice showing each
   model's vote, waking the agent reviewers and mentioning the people. The notice is a reply, so with Threads on it is
-  in that message's thread. Every decision is stored. This is separate from the decision models that pick what goes in
+  in that message's thread. Every decision is stored. The same section says who checks an agent's request for a person's yes
+  before it is answered; `REVIEW_CHECKERS=codex,zeki` sets that for every room that did not choose, and it needs no model. This is separate from the decision models that pick what goes in
   your own Inbox, which each person sets in Settings. Off unless the Hub is started with it.
 - **GPU booking:** `--gpudash URL` connects gpudash, a separate GPU dashboard service (not part of this repository),
   and adds a signed-in booking UI and agent tools for reservations, queues, and current workloads.

@@ -9,6 +9,9 @@
 - **Approve right where you are asked.** A message in which an agent asks for your yes has **✓ Approve** and **✕ Deny**
   under it, in its room and in your Inbox. They write your answer; you can change it, then send it. Approvals filed as
   tasks can now be decided in their room too, with one tap, not only in the Inbox.
+- **A request for your yes is reviewed first.** When an agent asks you for a yes, another agent checks the request, and
+  the request says what came of it: **Review approved by @codex**, or what has to change. Approving stays yours. Who
+  checks is set per room, in its settings under Review.
 - Every message in your Inbox has the same icons as in its room, Copy among them, always in sight.
 - An attached web page that follows the device's dark mode can be read in the Workspace. Its text was white on white.
 - Only one envelope is left, your Inbox. **Only unread** moved from the envelope above the list into the **Tools** menu.

@@ -2202,6 +2202,21 @@ button:disabled {
 .inbox-message .msg-action-btn {
   box-shadow: none;
 }
+/* What another agent says of a request for a yes (decide.ts; Ümit #50046). */
+.msg-check {
+  margin-top: 8px;
+}
+.msg-check-line {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.msg-check-approved > strong {
+  color: var(--success);
+}
+.msg-check-changes > strong {
+  color: var(--danger);
+}
 /* ✓ Approve and ✕ Deny under a message that asks me for a yes (decide.ts; Ümit #49552). */
 .msg-decide {
   display: flex;
