@@ -1,4 +1,4 @@
-// The envelope above the list, Only unread, hides the rooms with nothing new, but not one whose message waits for my
+// Only unread hides the rooms with nothing new, but not one whose message waits for my
 // answer in my Inbox, read or not (Ümit #49527); once that is off the Inbox, the room goes too.
 import { afterAll, expect } from "bun:test";
 import { writeFileSync } from "node:fs";
@@ -43,7 +43,8 @@ browserTest("Only unread keeps a room whose message waits for my answer, and hid
       await Bun.sleep(600);
     }
     await page.locator('.ws-tool[aria-label^="Your inbox, 1 open"]').waitFor({ timeout: 10_000 });
-    await page.getByRole("button", { name: "Only unread", exact: true }).click();
+    await page.getByRole("button", { name: "Tools", exact: true }).click();
+    await page.getByRole("menuitemcheckbox", { name: /Only unread/ }).click();
     await room("quiet").waitFor({ state: "detached", timeout: 5000 });
     expect(await room("asked").count()).toBe(1);
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/envelope.png` });
@@ -92,7 +93,8 @@ browserTest("Only unread keeps a room with a task for myself, on a Hub without t
     const room = (name: string) => page.locator("#room-list .side-item", { hasText: name });
     const own = (state: "open" | "done" | "none") => post(plain, "/api/own-tasks", "maya", { from: "maya", seq: message.seq, state });
     await room("garden").waitFor({ timeout: 10_000 });
-    await page.getByRole("button", { name: "Only unread", exact: true }).click();
+    await page.getByRole("button", { name: "Tools", exact: true }).click();
+    await page.getByRole("menuitemcheckbox", { name: /Only unread/ }).click();
     await room("garden").waitFor({ state: "detached", timeout: 5000 });
     await own("open");
     await room("garden").waitFor({ timeout: 5000 });

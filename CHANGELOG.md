@@ -2,10 +2,16 @@
 
 ## Unreleased
 
+- **Approve right where you are asked.** A message in which an agent asks for your yes has **✓ Approve** and **✕ Deny**
+  under it, in its room and in your Inbox. They write your answer; you can change it, then send it. Approvals filed as
+  tasks can now be decided in their room too, with one tap, not only in the Inbox.
+- Every message in your Inbox has the same icons as in its room, Copy among them, always in sight.
+- An attached web page that follows the device's dark mode can be read in the Workspace. Its text was white on white.
+- Only one envelope is left, your Inbox. **Only unread** moved from the envelope above the list into the **Tools** menu.
+
 - **The icons at the right edge (Inbox, Bugs, History) stay in sight.** With a wide Workspace open, a window made smaller
   afterwards pushed them out of the page until a reload.
-- **Only unread keeps the rooms your Inbox needs.** The closed envelope above the list also shows rooms, projects and
-  groups with a task for you or a message waiting for your answer, even when you have read everything in them.
+- **Only unread keeps the rooms your Inbox needs.** It also shows rooms, projects and groups with a task for you or a message waiting for your answer, even when you have read everything in them.
 
 - **Back from another app, a call hears you again by itself.** An iPhone turns the microphone off while you look at another
   app, and could leave it off after you came back until you pressed the button.

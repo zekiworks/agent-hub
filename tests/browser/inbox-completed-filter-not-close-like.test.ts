@@ -70,7 +70,7 @@ for (const [width, height] of [
       const inboxButton = page.getByRole("button", { name: /^Your inbox/ }).locator("visible=true").first();
       await inboxButton.waitFor({ state: "visible", timeout: 10_000 });
       await inboxButton.click();
-      const forMe = page.getByRole("button", { name: "For me" });
+      const forMe = page.getByRole("button", { name: "For me", exact: true });
       await forMe.waitFor({ state: "visible", timeout: 10_000 });
       // The task rows show their ticks once loaded: the open task's.
       const taskTicks = page.getByRole("listitem").getByRole("checkbox");

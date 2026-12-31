@@ -20,7 +20,8 @@ import { setTitleBase } from "./notify";
 import { navigate, threadHash, viewHash } from "./routing";
 import { replaceAddress } from "./nav";
 import { renderSidebar } from "./sidebar";
-import { ownTaskButton, renderTaskBadge } from "./inbox";
+import { roomDecide } from "./decide";
+import { approvalButtons, ownTaskButton, renderTaskBadge } from "./inbox";
 import { linkPreviewsFor } from "./linkpreview";
 import { forwardButton, renderForwarded, renderForwards } from "./forward";
 import { draggableMessage, movable, movableThread, moveButton, moveTarget } from "./move";
@@ -1077,6 +1078,10 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   // A bug's page says its state itself, and who got what is the room's matter: receipts are not followed there.
   const badge = page?.seq === message.seq ? null : renderTaskBadge(message);
   if (badge) li.append(badge);
+  // An agent asks me for a yes: ✓ Approve and ✕ Deny right here (Ümit #49552). Only in the room: what is kept for it
+  // there must not move to a card (Codex #49709).
+  const decide = elsewhere ? undefined : (roomDecide(message) ?? approvalButtons(message));
+  if (decide) li.append(decide);
   const receipts = page ? null : renderReceipts(message);
   if (receipts) li.append(receipts);
   if (message.from === state.me && !deleted && wasWhispered(message.seq)) {

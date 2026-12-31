@@ -5,6 +5,7 @@ export const dom = {
   linkStatus: el<HTMLSpanElement>("link-status"),
   newGroupBtn: el<HTMLButtonElement>("new-group-btn"),
   unreadBtn: el<HTMLButtonElement>("unread-btn"),
+  unreadOn: el<HTMLButtonElement>("unread-on"),
   minimalBtn: el<HTMLButtonElement>("minimal-btn"),
   offlineBtn: el<HTMLButtonElement>("offline-btn"),
   conversationList: el<HTMLUListElement>("conversation-list"),

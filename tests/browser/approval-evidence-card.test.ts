@@ -119,21 +119,21 @@ browserTest("✓ Approve waits for each check: a late answer to an earlier one c
   const { page, context, errors } = await openSite(hub, { human: "maya", hash: `#/c/${room}`, width: 1400 });
   try {
     await page.waitForFunction(() => (window as { agentHubStarted?: boolean }).agentHubStarted === true, undefined, { timeout: 10_000 });
-    // The first check's answer, fetched while sha(5) is the newest ("fresh"), is held back; a newer commit is
-    // reported, and the next check says stale; then the held "fresh" arrives late.
+    // The first checks' answers (the window's, and the one under the message in the room), fetched while sha(5) is the
+    // newest ("fresh"), are held back; a newer commit is reported, and the next checks say stale; then the held
+    // "fresh" ones arrive late.
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
     const ready = Promise.withResolvers<{ stale: boolean; latest: { sha: string } | null }>();
-    const delivered = Promise.withResolvers<void>();
-    let calls = 0;
+    const late: Array<Promise<void>> = [];
     await context.route(`**/api/tasks/${first}/evidence`, async (route) => {
-      if (++calls !== 1) return route.continue();
       const response = await route.fetch();
       const json = (await response.json()) as { stale: boolean; latest: { sha: string } | null };
+      if (json.stale) return route.fulfill({ response, json });
+      const answered = held.then(() => route.fulfill({ response, json }));
+      late.push(answered);
       ready.resolve(json);
-      await held;
-      await route.fulfill({ response, json });
-      delivered.resolve();
+      await answered;
     });
     await page.goto(`${hub.url}/?n=${first}&task=1&for=maya#/c/${room}`);
     const card = window(page, first);
@@ -143,7 +143,7 @@ browserTest("✓ Approve waits for each check: a late answer to an earlier one c
     const warning = card.getByText(`Newer commit reported: ${sha(6).slice(0, 12)}`, { exact: false });
     await warning.waitFor({ timeout: 10_000 });
     release();
-    await delivered.promise;
+    await Promise.all(late);
     // The late "fresh" is handled (a frame for the page to run its answer), and changes nothing.
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 50))));
     expect(await warning.isVisible()).toBe(true);
@@ -187,6 +187,9 @@ browserTest("verdicts show on the card; one changed while it is open is marked n
     // The card misses owl's next change (its check answers with what it showed): its ✓ is refused, and it shows it.
     let shown: unknown;
     const answered = Promise.withResolvers<void>();
+    // Asked after the verdict by both: the window, and the approval under its message in the room behind it.
+    let given = false;
+    let asked = 0;
     await context.route(`**/api/tasks/${seq}/evidence`, async (route) => {
       if (shown === undefined) {
         const response = await route.fetch();
@@ -195,11 +198,12 @@ browserTest("verdicts show on the card; one changed while it is open is marked n
         return;
       }
       await route.fulfill({ json: shown });
-      answered.resolve();
+      if (given && ++asked === 2) answered.resolve();
     });
     await card.getByRole("button", { name: "Close window" }).click();
     await page.goto(`${hub.url}/?n=${seq}&task=1&for=maya#/c/${room}`);
     await card.getByRole("button", { name: "✓ Approve" }).and(page.locator(":enabled")).waitFor({ timeout: 10_000 });
+    given = true;
     await verdict("approved", "Bundles fixed in a follow-up");
     await answered.promise;
     await context.unroute(`**/api/tasks/${seq}/evidence`);
@@ -245,7 +249,7 @@ browserTest("each card sends the revision it showed: a window left behind is ref
     let calls = 0;
     await context.route(`**/api/tasks/${seq}/evidence`, async (route) => {
       calls += 1;
-      if (calls === 1) return route.continue(); // the Inbox card's, first in the page
+      if (calls <= 2) return route.continue(); // the room's and the Inbox card's, first in the page
       await route.fulfill({ json: shown });
     });
     shown = await (await fetch(`${hub.url}/api/tasks/${seq}/evidence`, { headers: hub.as("maya") })).json();

@@ -297,7 +297,8 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     "you read it, nothing is changed and you get it as it is now: reread it and apply your own changes again on the " +
     "new version; never retry the same call blindly. " +
     "Tasks: write/reply with `task` (task, approval, bug) and `assignees` makes the message a task (its #number is the " +
-    "task id); its agents are woken. Approvals go to people, who decide them signed in. An approval of a commit names " +
+    "task id); its agents are woken. Approvals go to people, who decide them signed in: when you need a person's yes, ask " +
+    "with task=approval, one thing per message; they get Approve and Deny right under it. An approval of a commit names " +
     "it: `bug`, `repo` and `commit` (the full hash the hook reported to that bug), and the tests you ran (`tests_command`, " +
     "`tests_passed`, `tests_failed`); it is approved for that commit alone, and a newer commit reported to the bug means " +
     "asking again. Act on such an approval only while your HEAD is exactly that commit; otherwise ask again. A verdict " +

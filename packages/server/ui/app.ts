@@ -11,6 +11,7 @@ import { bugPageStale, bugsChanged, linkedBugsStale } from "./bugs";
 import { historyChanged, historyStale } from "./history";
 import { tabsChanged } from "./tabs";
 import { hideError, moveStaged, resetComposerHeight, setReplyTo, showError, updateComposerState } from "./composer";
+import { yesGiven } from "./decide";
 import { dom, holdInView, jumpToLatest, nearBottom, ownMoves, paneCovers, PHONE, restoreReadingPosition, roomBehind, showInView } from "./dom";
 import { rememberAddress, restoreAddress, takeDraftLink } from "./compose";
 import { loadDraft } from "./drafts";
@@ -443,6 +444,7 @@ function handleFrame(frame: ViewerServerFrame): void {
     }
     case "message":
       receive(frame.message, frame.conversation, frame.actor, frame.where, frame.following);
+      yesGiven(frame.message);
       if (frame.message.task) void refreshInbox();
       callWords(frame.message);
       bugsChanged(frame.message);
