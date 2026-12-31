@@ -49,8 +49,8 @@ const answers = async (seq: number) => (await messages()).filter((m) => m.quote?
 
 for (const phone of [false, true]) {
   browserTest(`a message that asks for my yes is approved or denied right there (${phone ? "phone" : "desktop"})`, async () => {
-    const publish = await ask("@maya **the test page is ready.** May I publish it tonight?");
-    const spend = await ask("@maya the full run costs about $19. I start after your yes.");
+    const publish = await ask(`@maya **the test page is ready.** ${phone ? "May I publish it tonight?" : "May I send the link to @bob?"}`);
+    const spend = await ask(`@maya the full run costs about $19. ${phone ? "I start after your yes." : "It waits for @maya's approval."}`);
     const told = await ask("@maya the page is published, as you approved. Nothing is waiting for you.");
     // Two questions at once: my answer is mine to write (Codex #49709).
     const two = await ask("@maya May I ship? May I spend $500?");
@@ -60,6 +60,8 @@ for (const phone of [false, true]) {
       "@maya please confirm which date you meant.",
       "@maya please tell @bob. @bob may I publish?",
       "@maya the queue is fine.\n\n@bob may I restart it?",
+      "@maya the page is ready. I wait for @bob's go-ahead.",
+      "@maya the page is ready. It needs approval from @bob.",
     ];
     const quiet: number[] = [told];
     for (const text of nothing) quiet.push(await ask(text));
@@ -69,7 +71,7 @@ for (const phone of [false, true]) {
       await row(page, others).waitFor({ timeout: 10_000 });
       const buttons = (seq: number) => row(page, seq).getByRole("button", { name: /^(✓ Approve|✕ Deny)…$/ });
       expect(await Promise.all([publish, spend, two, both].map((seq) => buttons(seq).count()))).toEqual([2, 2, 2, 2]);
-      expect(await Promise.all([...quiet, others].map((seq) => buttons(seq).count()))).toEqual([0, 0, 0, 0, 0, 0]);
+      expect(await Promise.all([...quiet, others].map((seq) => buttons(seq).count()))).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
       if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/approve-${phone ? "phone" : "desktop"}.png` });
       const answer = (seq: number) => row(page, seq).getByLabel("Your answer to @", { exact: false });
       const send = (seq: number) => row(page, seq).getByRole("button", { name: "Send", exact: true });
