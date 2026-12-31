@@ -601,8 +601,10 @@ async function resync(after = knownUntil()): Promise<void> {
   linkedBugsStale();
   // On a phone the list of conversations, or the Workspace opened from it, stays in front.
   applyView(state.view, roomBehind());
-  // A summary dismissed on another device meanwhile goes here too (Ümit #33323, i9).
+  // A summary dismissed on another device meanwhile goes here too (Ümit #33323, i9), and what was answered there leaves
+  // the Inbox (Codex #49550).
   void refreshSummary();
+  void refreshInbox();
   // Answers to me that came while the page was stopped or offline get their banners now (Ümit #19579).
   const shown = { n: 0 };
   await refreshUnread((conv, { messages, following }) => missedBanners(conv, messages, following ?? [], after, shown));

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The icons at the right edge (Inbox, Bugs, History) stay in sight.** With a wide Workspace open, a window made smaller
+  afterwards pushed them out of the page until a reload.
+- **Only unread keeps the rooms your Inbox needs.** The closed envelope above the list also shows rooms, projects and
+  groups with a task for you or a message waiting for your answer, even when you have read everything in them.
+
 - **Back from another app, a call hears you again by itself.** An iPhone turns the microphone off while you look at another
   app, and could leave it off after you came back until you pressed the button.
 - **In a call, a microphone that stops sending is noticed and opened again.** Safari could end it or hold it back during a

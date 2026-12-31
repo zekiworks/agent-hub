@@ -2228,11 +2228,17 @@ export class BusDatabase {
   /** `participantId`'s own tasks (Can #12197): open ones newest first, then done ones, latest done first. */
   ownTasksOf(participantId: string): OwnTask[] {
     return this.db
-      .query<{ seq: number; at: number; done_at: number | null }, [string]>(
-        "SELECT seq, at, done_at FROM own_tasks WHERE participant_id = ?1 ORDER BY done_at IS NOT NULL, COALESCE(done_at, at) DESC, rowid DESC"
+      .query<{ seq: number; at: number; done_at: number | null; conversation_id: string | null }, [string]>(
+        `SELECT t.seq, t.at, t.done_at, m.conversation_id FROM own_tasks t LEFT JOIN messages m ON m.seq = t.seq
+         WHERE t.participant_id = ?1 ORDER BY t.done_at IS NOT NULL, COALESCE(t.done_at, t.at) DESC, t.rowid DESC`
       )
       .all(participantId)
-      .map((r) => (r.done_at === null ? { seq: r.seq, at: r.at } : { seq: r.seq, at: r.at, doneAt: r.done_at }));
+      .map((r) => ({
+        seq: r.seq,
+        at: r.at,
+        ...(r.conversation_id === null ? {} : { conversationId: r.conversation_id }),
+        ...(r.done_at === null ? {} : { doneAt: r.done_at }),
+      }));
   }
 
   /** Takes message `seq` as one of `participantId`'s own tasks, marks it done or open again, or drops it. */

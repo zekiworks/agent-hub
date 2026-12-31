@@ -1079,21 +1079,30 @@ document.addEventListener("keydown", (event) => {
 const WIDTH_KEY = "agent-bus.workspaceWidth";
 const MIN_WIDTH = 320;
 /** The conversation keeps at least this much (its message box must stay usable). */
-const MIN_MAIN = 420;
+const MIN_MAIN = 372;
+/** The most the Workspace may take of the window as it is now, beside the list and the rail (--ws-column in styles.css holds it to that too). */
+const widest = (): number => Math.max(MIN_WIDTH, innerWidth - 280 - 48 - MIN_MAIN);
 /** The Workspace's width now: the dragged one, or the default's actual size. */
 function currentWidth(): number {
-  return parseInt(dom.app.style.getPropertyValue("--ws-width"), 10) || Math.round(dom.pane.getBoundingClientRect().width) || 420;
+  return Math.min(parseInt(dom.app.style.getPropertyValue("--ws-width"), 10), widest()) || Math.round(dom.pane.getBoundingClientRect().width) || 420;
 }
 
 function setWidth(px: number): void {
-  const max = Math.max(MIN_WIDTH, innerWidth - 280 - MIN_MAIN);
-  const width = Math.round(Math.min(Math.max(px, MIN_WIDTH), max));
-  dom.app.style.setProperty("--ws-width", `${width}px`);
-  dom.wsResize.setAttribute("aria-valuenow", String(width));
+  dom.app.style.setProperty("--ws-width", `${Math.round(Math.min(Math.max(px, MIN_WIDTH), widest()))}px`);
+  sayWidth();
+}
+
+/** The width as it is seen, for a screen reader: in a smaller window it is less than the one dragged to. */
+function sayWidth(): void {
+  if (!dom.app.style.getPropertyValue("--ws-width")) return;
+  dom.wsResize.setAttribute("aria-valuenow", String(currentWidth()));
   dom.wsResize.setAttribute("aria-valuemin", String(MIN_WIDTH));
-  dom.wsResize.setAttribute("aria-valuemax", String(max));
+  dom.wsResize.setAttribute("aria-valuemax", String(widest()));
   dom.wsReset.hidden = false;
 }
+window.addEventListener("resize", () => {
+  if (!STACKED.matches) sayWidth();
+});
 
 function saveWidth(): void {
   const width = parseInt(dom.app.style.getPropertyValue("--ws-width"), 10);
@@ -1111,7 +1120,11 @@ function resetWidth(): void {
 }
 
 const savedWidth = Number(localStorage.getItem(WIDTH_KEY));
-if (savedWidth > 0) setWidth(savedWidth);
+// As it was dragged to, also in a window too small for it now: --ws-column holds it to that.
+if (savedWidth > 0) {
+  dom.app.style.setProperty("--ws-width", `${Math.max(savedWidth, MIN_WIDTH)}px`);
+  sayWidth();
+}
 
 // In a desktop window under 1100 px (STACKED) the Workspace sits under the conversation (styles.css; Can #14926): there
 // the same divider sets its height, kept per browser apart from the width.

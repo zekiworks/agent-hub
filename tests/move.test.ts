@@ -268,3 +268,36 @@ test("the threads a message may go into (before=SEQ): those begun before it, sub
   expect((await busFetch(bus, `/api/conversations/${small}/threads?before=x`, {}, "carol")).status).toBe(400);
   expect((await moveTo(loose.message.seq, "carol", small, side.message.seq)).status).toBe(200);
 });
+
+// Codex #49560: the task stays mine, where its message went to is not mine to know.
+test("a message I took as a task and that moved where I can't read stays my task, without its new place", async () => {
+  type Own = { seq: number; conversationId?: string };
+  const { id, loose } = await lab();
+  const other = await send({ from: "carol", conversationId: id, text: "one more" });
+  const vault = (await send({ from: "carol", to: "@@vault", text: "vault opens" })).conversation.id;
+  const cellar = (await send({ from: "carol", to: "@@cellar", text: "cellar opens" })).conversation.id;
+  for (const room of [vault, cellar]) expect((await postJson(bus, `/api/conversations/${room}/project`, { from: "carol", visibility: "private" })).status).toBe(200);
+  const take = async (seq: number, state: string): Promise<Own[]> => ((await (await postJson(bus, "/api/own-tasks", { from: "uma", seq, state })).json()) as { ownTasks: Own[] }).ownTasks;
+  const place = (own: Own[], seq: number) => own.map((t) => (t.seq === seq ? [t.conversationId] : [])).flat();
+  const stated = async (): Promise<Own[]> => (await getJson<{ ownTasks: Own[] }>(bus, "/api/state", "uma")).ownTasks;
+  expect(place(await take(loose.message.seq, "open"), loose.message.seq)).toEqual([id]);
+  expect(place(await stated(), loose.message.seq)).toEqual([id]);
+
+  const viewer = viewerSocket(bus, "uma");
+  closers.push(() => viewer.close());
+  const told = Promise.withResolvers<Own[]>();
+  viewer.addEventListener("message", (event) => {
+    const frame = JSON.parse(String(event.data)) as { type: string; ownTasks?: Own[] };
+    if (frame.type === "ownTasks") told.resolve(frame.ownTasks!);
+  });
+  await new Promise((resolve) => viewer.addEventListener("open", resolve, { once: true }));
+  for (const to of [vault, cellar]) {
+    expect((await moveTo(loose.message.seq, "carol", to)).status).toBe(200);
+    expect(place(await stated(), loose.message.seq)).toEqual([undefined]);
+  }
+  const answered = await take(other.message.seq, "open");
+  for (const own of [answered, await told.promise]) {
+    expect(place(own, loose.message.seq)).toEqual([undefined]);
+    expect(place(own, other.message.seq)).toEqual([id]);
+  }
+});

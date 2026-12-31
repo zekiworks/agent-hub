@@ -2177,6 +2177,22 @@ export async function checkMisplaced(ctx: BusContext, req: Request): Promise<Mis
 }
 
 /**
+ * `person`'s own tasks as they get them: without the conversation of one they may not read any longer. Its message may
+ * have moved since, and where to is not theirs to know (Codex #49560).
+ */
+export function ownTasksFor(ctx: BusContext, person: string): OwnTask[] {
+  const readable = new Map<string, boolean>();
+  return ctx.db.ownTasksOf(person).map(({ conversationId, ...task }) => {
+    if (conversationId === undefined) return task;
+    if (!readable.has(conversationId)) {
+      const conversation = ctx.db.getConversation(conversationId);
+      readable.set(conversationId, !!conversation && mayRead(ctx, conversation, { id: person, kind: "human" }));
+    }
+    return readable.get(conversationId) ? { ...task, conversationId } : task;
+  });
+}
+
+/**
  * POST /api/own-tasks {from, seq, state} (Can #12197): a person takes a message they can read as a task for themselves
  * ("open"), marks it "done" (or "open" again), or drops it ("none"). Only people, signed in as themselves; only they
  * see their tasks, the message is not touched and nobody is told.
@@ -2197,7 +2213,7 @@ export async function postOwnTask(ctx: BusContext, req: Request): Promise<{ ownT
     if (!message || !conversation || !mayRead(ctx, conversation, { id: who.id, kind: "human" })) throw new HttpError(404, `Unknown message ${body.seq}`);
   }
   ctx.db.setOwnTask(who.id, body.seq, taskState);
-  const ownTasks = ctx.db.ownTasksOf(who.id);
+  const ownTasks = ownTasksFor(ctx, who.id);
   ctx.hub.ownTasksChanged(who.id, ownTasks);
   return { ownTasks };
 }
