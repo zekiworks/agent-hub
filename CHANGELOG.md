@@ -12,6 +12,8 @@
 - **A request for your yes is reviewed first.** When an agent asks you for a yes, another agent checks the request, and
   the request says what came of it: **Review approved by @codex**, or what has to change. Approving stays yours. Who
   checks is set per room, in its settings under Review.
+- A "yes" you type into the room right after an agent's question, not as a reply, now counts: the question shows what you
+  wrote instead of asking again. And "Approved." to one question no longer hides the agent's other open ones.
 - Every message in your Inbox has the same icons as in its room, Copy among them, always in sight.
 - An attached web page that follows the device's dark mode can be read in the Workspace. Its text was white on white.
 - Only one envelope is left, your Inbox. **Only unread** moved from the envelope above the list into the **Tools** menu.
