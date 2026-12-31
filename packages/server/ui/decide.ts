@@ -17,7 +17,7 @@ const YES = "(?:yes|OK|okay|approval|go-ahead|permission|decision)";
 const ASKS = new RegExp(
   [
     `\\b(?:may|shall|should|can) (?:I|we)\\b[^.!?\\n]{0,240}\\?`,
-    `\\b(?:needs?|wait(?:s|ing)? (?:for|on)|until|pending|without|after|with) (?:an? |the |any |your |@[\\w-]+(?:['’]s)? )?${YES}\\b(?! (?:as|to #|in #))`,
+    `\\b(?:needs?|wait(?:s|ing)? (?:for|on)|until|pending|without|after|with) (?:an? |the |any |your |(?<whose>@[\\w-]+)(?:['’]s)? )?${YES}\\b(?! (?:as|to #|in #))(?: (?:from|by|of) (?<from>@[\\w-]+))?`,
     `\\bapproval (?:is )?(?:needed|required|pending)\\b`,
     `\\bplease approve\\b`,
     `\\b(?:do you approve|OK (?:to|with|for))\\b[^.!?\\n]{0,240}\\?`,
@@ -32,7 +32,10 @@ const SPEAKS_TO = /^[\s*_>-]*((?:@(?:\{[^}\n]*\}|[\w-]+)(?!['’\w-])[\s,:*]*(?:
 /** `text` asks `me` for a yes, in its own words (not in a quote or in code), in a sentence that is not for somebody else. */
 export function asksForYes(text: string, me: string): boolean {
   const own = text.replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g, " ").replace(/^>.*$/gm, " ");
-  for (const { index } of own.matchAll(ASKS)) {
+  for (const { index, groups } of own.matchAll(ASKS)) {
+    // "I wait for @codex's go-ahead" asks codex; "May I send it to @codex?" asks me.
+    const giver = groups?.whose ?? groups?.from;
+    if (giver && !mentionedIds(giver).includes(me)) continue;
     const line = own.slice(own.lastIndexOf("\n", index - 1) + 1);
     const before = own.slice(0, index).split(/[.!?:]\s+|\n/).at(-1)!.length;
     const names = SPEAKS_TO.exec(own.slice(index - before)) ?? SPEAKS_TO.exec(line);
