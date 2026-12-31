@@ -41,7 +41,8 @@ export function personId(name: string): string {
 export function addPerson(db: Database, name: string, now = Date.now()): { id: string; added: boolean } {
   const id = personId(name);
   ensureAuthSchema(db);
-  return db.transaction(() => {
+  // Immediate: one that reads first and writes then does not wait for the running Hub's write, it fails at once.
+  const add = db.transaction(() => {
     const row = db.query<{ kind: string }, [string]>("SELECT kind FROM participants WHERE id = ?1").get(id);
     if (row?.kind === "agent") throw new Error(`"${id}" is an agent on this Hub and cannot also be a person's name`);
     const alias = db.query<{ new_id: string }, [string]>("SELECT new_id FROM participant_aliases WHERE old_id = ?1").get(id);
@@ -56,5 +57,6 @@ export function addPerson(db: Database, name: string, now = Date.now()): { id: s
     db.query("INSERT OR IGNORE INTO auth_signups (human, created_at) VALUES (?1, ?2)").run(id, now);
     db.query("DELETE FROM auth_signup_requests WHERE name = ?1 AND state = 'waiting'").run(id);
     return { id, added: !row };
-  })();
+  });
+  return add.immediate();
 }
