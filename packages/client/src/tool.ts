@@ -150,7 +150,7 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
   { name: "files", type: "string[]", description: "file paths, relative to the project folder or absolute (optional for reply, write and email); publish with `update`: the one new file" },
   { name: "subject", type: "string", description: "email: the mail's subject, one line" },
   { name: "idempotency_key", type: "string", description: "email: any text of yours naming this mail; called again with the same key and the same mail, nothing is sent again and you get the first call's answer (another mail with it is refused)" },
-  { name: "value", type: "string", description: "the thread's title (title); publish: which file of the message (its name), when it shared several" },
+  { name: "value", type: "string", description: "the thread's title (title; also with task=bug: the bug's title, 3-6 words); publish: which file of the message (its name), when it shared several" },
   { name: "sub", type: "boolean", description: "title: true makes `message_id`, a message inside a thread, the start of a sub-thread named `value`" },
   { name: "update", type: "boolean", description: "publish: true puts the file in `files` in place of the newest one you published as `name` (`to` or `message_id` for the conversation), without a message or a new version, at most every 20 seconds" },
   { name: "query", type: "string", description: "text to find, case-insensitive (search)" },
@@ -451,7 +451,7 @@ function writeOpts(params: MessageBusToolParams, refs: FileRef[]): Parameters<Bu
     wake: params.wake ?? [],
     fileIds: refs.map((r) => r.id),
     ...(params.hold_hours === undefined ? {} : { holdHours: params.hold_hours }),
-    ...(params.task ? { task: { type: params.task, ...(params.assignees ? { assignees: params.assignees } : {}), ...evidenceOf(params) } } : {}),
+    ...(params.task ? { task: { type: params.task, ...(params.assignees ? { assignees: params.assignees } : {}), ...(params.task === "bug" && params.value?.trim() ? { title: params.value.trim() } : {}), ...evidenceOf(params) } } : {}),
   };
 }
 

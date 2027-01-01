@@ -426,6 +426,7 @@ CREATE TABLE IF NOT EXISTS pinned_messages (
 -- records the latest delivery that asked an agent for one (asked_to, asked_seq), so one message asks one agent.
 -- parent_root: on a sub-thread (Ümit #23979), the root of the thread it branches from; null for a thread.
 -- first_title: the first title it had, which later ones do not change: a bug filed with a title alone has it as its text.
+-- untitled: nobody chose the title, it is the first line of a bug's text; the agent that filed it may still give it one.
 CREATE TABLE IF NOT EXISTS thread_titles (
   root_seq INTEGER PRIMARY KEY,
   conversation_id TEXT NOT NULL,
@@ -435,7 +436,8 @@ CREATE TABLE IF NOT EXISTS thread_titles (
   asked_to TEXT,
   asked_seq INTEGER,
   parent_root INTEGER,
-  first_title TEXT
+  first_title TEXT,
+  untitled INTEGER NOT NULL DEFAULT 0
 );
 
 -- Emoji on a paragraph of a message (Ümit #27997): \`part\` counts its paragraphs from 0. Everyone who reads it sees them.
@@ -861,6 +863,14 @@ const MIGRATION_ARCHIVE_AFTER_MS = 7 * 24 * 3600_000;
  */
 export const GENERATED_TITLE_BY = "*model";
 
+const firstLine = (text: string): string => text.trim().split("\n")[0]!.replace(/^#+\s*/, "").trim();
+
+/** The title of a bug filed without one: its text's first line, shortened. */
+export function untitledBugTitle(text: string): string {
+  const line = firstLine(text);
+  return (line.length > 80 ? `${line.slice(0, 79)}…` : line).trim();
+}
+
 export class BusDatabase {
   readonly db: Database;
   /** Each message's text folded for search (foldText), kept so a search does not fold every message again. */
@@ -1138,6 +1148,20 @@ export class BusDatabase {
     // Databases created before a sent bug's title could be changed on its page (Ümit #40776) lack the column.
     if (!this.db.query<{ name: string }, []>("PRAGMA table_info(thread_titles)").all().some((c) => c.name === "first_title")) {
       this.db.exec("ALTER TABLE thread_titles ADD COLUMN first_title TEXT");
+    }
+    // Whether a bug's title is only its text's first line. Of the bugs filed before, those agents filed whose title is
+    // that line cut short: nobody chooses such a title (Codex #50837).
+    if (!this.db.query<{ name: string }, []>("PRAGMA table_info(thread_titles)").all().some((c) => c.name === "untitled")) {
+      this.db.transaction(() => {
+        this.db.exec("ALTER TABLE thread_titles ADD COLUMN untitled INTEGER NOT NULL DEFAULT 0");
+        const rows = this.db
+          .query<{ seq: number; title: string; text: string }, []>(
+            `SELECT m.seq, t.title, m.text FROM thread_titles t JOIN messages m ON m.seq = t.root_seq
+             WHERE COALESCE(t.first_title, t.title) = t.title AND m.from_kind = 'agent' AND t.set_by = m.from_id AND json_extract(m.ext_json, '$.task.data.type') = 'bug'`
+          )
+          .all();
+        for (const row of rows) if (row.title !== firstLine(row.text) && row.title === untitledBugTitle(row.text)) this.db.query("UPDATE thread_titles SET untitled = 1 WHERE root_seq = ?1").run(row.seq);
+      })();
     }
     // Each message's thread, stored (Can #29812): before, it was walked up the reply chain on every read, and the
     // website guessed it from the page it had. Databases from before get it worked out once, oldest first.
@@ -1855,11 +1879,11 @@ export class BusDatabase {
   }
 
   /** Thread `root`'s title and who set it, or null while it has none. */
-  threadTitleOf(root: number): { title: string; setBy: string | null } | null {
+  threadTitleOf(root: number): { title: string; setBy: string | null; untitled: boolean } | null {
     const row = this.db
-      .query<{ title: string | null; set_by: string | null }, [number]>("SELECT title, set_by FROM thread_titles WHERE root_seq = ?1")
+      .query<{ title: string | null; set_by: string | null; untitled: number }, [number]>("SELECT title, set_by, untitled FROM thread_titles WHERE root_seq = ?1")
       .get(root);
-    return row?.title ? { title: row.title, setBy: row.set_by } : null;
+    return row?.title ? { title: row.title, setBy: row.set_by, untitled: row.untitled === 1 } : null;
   }
 
   /**
@@ -1876,18 +1900,18 @@ export class BusDatabase {
   /**
    * Titles thread `root` of `conversationId` (a later title replaces it; titleThread lets only a person rename). With `parent`, `root` starts a sub-thread of
    * thread `parent` (Ümit #23979); a later title without one keeps it a sub-thread. Callers check who may and that it
-   * is a thread.
+   * is a thread. `untitled`: nobody chose it, it is the first line of a bug's text.
    */
-  setThreadTitle(conversationId: string, root: number, title: string, by: string, now = Date.now(), parent?: number): void {
+  setThreadTitle(conversationId: string, root: number, title: string, by: string, now = Date.now(), parent?: number, untitled = false): void {
     this.db.transaction(() => {
       this.db
         .query(
-          `INSERT INTO thread_titles (root_seq, conversation_id, title, set_by, set_at, parent_root, first_title) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?3)
-           ON CONFLICT(root_seq) DO UPDATE SET title = excluded.title, set_by = excluded.set_by, set_at = excluded.set_at,
+          `INSERT INTO thread_titles (root_seq, conversation_id, title, set_by, set_at, parent_root, first_title, untitled) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?3, ?7)
+           ON CONFLICT(root_seq) DO UPDATE SET title = excluded.title, set_by = excluded.set_by, set_at = excluded.set_at, untitled = excluded.untitled,
              parent_root = COALESCE(excluded.parent_root, thread_titles.parent_root),
              first_title = COALESCE(thread_titles.first_title, thread_titles.title, excluded.title)`
         )
-        .run(root, conversationId, title, by, now, parent ?? null);
+        .run(root, conversationId, title, by, now, parent ?? null, untitled ? 1 : 0);
       // A new sub-thread is a knot on the path of everything under its start.
       if (parent !== undefined) this.refreshThreadFields(root);
     })();

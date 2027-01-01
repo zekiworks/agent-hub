@@ -22,7 +22,7 @@ import type {
 } from "@agent-bus/protocol";
 import { BUG_LINK_KINDS, SYSTEM_AGENT_ID, bugLinks, etaWords, taskOf } from "@agent-bus/protocol";
 import type { BusContext } from "./context";
-import type { ParticipantRecord, PermissionRow, StoredReview } from "./db";
+import { untitledBugTitle, type ParticipantRecord, type PermissionRow, type StoredReview } from "./db";
 import { mayRead, type Reader } from "./conversations";
 import { HttpError } from "./http";
 import { peopleOnBug, recipientsFor } from "./messages";
@@ -280,7 +280,7 @@ export class ExtensionRuntime {
     conversation: Conversation,
     text: string,
     given: unknown
-  ): Promise<{ text: string; ext: Record<string, ExtensionAnnotation>; wake: string[]; title?: string; generated?: boolean; titleOnly?: true; notifies?: string[] }> {
+  ): Promise<{ text: string; ext: Record<string, ExtensionAnnotation>; wake: string[]; title?: string; untitled?: true; generated?: boolean; titleOnly?: true; notifies?: string[] }> {
     if (!given || typeof given !== "object" || Array.isArray(given)) throw new HttpError(400, "task must be {type?, assignees?}");
     const value = given as { type?: unknown; assignees?: unknown; collaborators?: unknown; priority?: unknown; verifier?: unknown; signoffs?: unknown; reporter?: unknown; title?: unknown; titleBy?: unknown; titleOnly?: unknown; evidence?: unknown };
     const taskType = value.type === undefined ? "task" : value.type;
@@ -319,13 +319,13 @@ export class ExtensionRuntime {
         throw new HttpError(502, `${this.name} did not keep the bug's collaborators or sign-offs (not restarted since the upgrade?); nothing was sent`);
       }
       const notifies = (kept?.collaborators ?? []).filter((id) => id !== writer.id && this.ctx.hub.isHuman(id));
-      const firstLine = text.trim().split("\n")[0]!.replace(/^#+\s*/, "").trim();
-      const title = ((value.title as string | undefined)?.trim() || (firstLine.length > 80 ? `${firstLine.slice(0, 79)}…` : firstLine)).trim();
+      const chosen = (value.title as string | undefined)?.trim();
       return {
         text: answer.post.text,
         ext: { [this.name]: answer.post.annotation },
         wake: answer.post.wake ?? [],
-        title,
+        title: chosen || untitledBugTitle(text),
+        ...(chosen ? {} : { untitled: true as const }),
         ...(value.titleBy === "model" ? { generated: true } : {}),
         ...(value.titleOnly ? { titleOnly: true as const } : {}),
         ...(notifies.length > 0 ? { notifies } : {}),

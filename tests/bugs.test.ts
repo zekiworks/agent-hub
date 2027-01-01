@@ -1,13 +1,15 @@
 // Bugs (Can #31580): a bug is a task message in a project or room, with a priority, a status and at most one
 // assignee. These tests drive the real Hub with the real task extension, as agents (through the shared client) and as
 // signed-in people.
+import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BugsResponse, BulkBugsResponse, InstructionsResponse, Message, PostMessageResponse } from "@agent-bus/protocol";
 import { BusConnection, type Delivery } from "../packages/client/src/connection";
-import { formatDelivery, formatReadMessage } from "../packages/client/src/tool";
+import { BusTool, formatDelivery, formatReadMessage } from "../packages/client/src/tool";
+import { BusDatabase } from "../packages/server/src/db";
 import { startTaskExtension, type TaskExtension } from "./helpers";
 import { startHub, type TestHub } from "./support/hub";
 
@@ -143,6 +145,69 @@ test("an agent a person @mentions in a new bug's description is woken, whoever t
   expect(await wake("carol", title, { assignees: [alpha.id], title })).toEqual([alpha.id, beta.id, gamma.id].toSorted());
   const { message } = await alpha.connection.write({ to: "@@web" }, `@${beta.id} may know why.`, { task: { type: "bug", assignees: [], title: "By an agent" } } as never);
   expect(message.wake).toEqual([]);
+});
+
+/** A bug alpha files with the message-bus tool in @@web; `value` is its title. */
+async function fileWithTool(params: { message: string; value?: string }): Promise<number> {
+  const said = await new BusTool(alpha.connection).run({ op: "write", to: "@@web", task: "bug", ...params } as never, process.cwd());
+  return Number(/message #(\d+)/.exec(said)![1]);
+}
+
+test("an agent titles the bug it files: with it, or once afterwards in place of its text's first line; nobody else does", async () => {
+  const file = fileWithTool;
+  const titleOf = async (seq: number) => (await alpha.connection.message(seq)).message.threadTitle;
+  const named = await file({ message: "**Rows jump** when\nthe page loads.", value: "Rows jump on load" });
+  expect(await titleOf(named)).toBe("Rows jump on load");
+  await expect(alpha.connection.titleThread(named, "Something else")).rejects.toThrow(/titled already/);
+
+  const seq = await file({ message: `${"The list forgets where it was. ".repeat(4)}\nEvery time.` });
+  expect(await titleOf(seq)).toEndWith("…");
+  await expect(beta.connection.titleThread(seq, "Not mine")).rejects.toThrow(/titled already/);
+  await alpha.connection.titleThread(seq, "List forgets its place");
+  expect(await titleOf(seq)).toBe("List forgets its place");
+  await expect(alpha.connection.titleThread(seq, "And again")).rejects.toThrow(/titled already/);
+
+  // What counts is how it was titled, not what its text says now (Codex #50837): a text edited to begin with the title
+  // gives no second chance, nor does a title that was the first line all along; one edited before it was titled does.
+  const edit = async (of: number, text: string) => {
+    const res = await fetch(`${hub.url}/api/messages/${of}/edit`, { method: "POST", headers: { "Content-Type": "application/json", "X-Agent-Token": TOKEN }, body: JSON.stringify({ from: alpha.id, text }) });
+    expect(res.status).toBe(200);
+  };
+  await edit(seq, "List forgets its place\nEvery time.");
+  await expect(alpha.connection.titleThread(seq, "And again")).rejects.toThrow(/titled already/);
+  const same = await file({ message: "Rows blink\nall day.", value: "Rows blink" });
+  await expect(alpha.connection.titleThread(same, "Rows blink a lot")).rejects.toThrow(/titled already/);
+  const later = await file({ message: "It is slow.\nVery." });
+  await edit(later, "Search is slow.\nVery.");
+  await alpha.connection.titleThread(later, "Slow search");
+  expect(await titleOf(later)).toBe("Slow search");
+});
+
+test("of the bugs filed before, only those titled with a first line cut short may still be titled by their agent (Codex #50840)", async () => {
+  const long = `${"The list forgets where it was. ".repeat(4)}\nEvery time.`;
+  const filed = {
+    cut: await fileWithTool({ message: long }),
+    short: await fileWithTool({ message: "Loading…\nSteps" }),
+    chosen: await fileWithTool({ message: long, value: "List forgets" }),
+    renamed: await fileWithTool({ message: "Something\nelse" }),
+  };
+  const copy = path.join(mkdtempSync(path.join(tmpdir(), "bugs-before-")), "message-bus.sqlite");
+  const live = new Database(path.join(dataDir, "message-bus.sqlite"), { readonly: true });
+  live.query("VACUUM INTO ?1").run(copy);
+  live.close();
+  const raw = new Database(copy);
+  raw.exec("ALTER TABLE thread_titles DROP COLUMN untitled");
+  // Renamed by its agent to what its text, edited since, now begins with.
+  raw.query("UPDATE messages SET text = ?2 WHERE seq = ?1").run(filed.renamed, long);
+  raw.query("UPDATE thread_titles SET title = (SELECT title FROM thread_titles WHERE root_seq = ?2) WHERE root_seq = ?1").run(filed.renamed, filed.cut);
+  raw.close();
+  const db = new BusDatabase(copy, ["carol"]);
+  try {
+    expect(Object.fromEntries(Object.entries(filed).map(([name, seq]) => [name, db.threadTitleOf(seq)?.untitled]))).toEqual({ cut: true, short: false, chosen: false, renamed: false });
+  } finally {
+    db.close();
+    rmSync(path.dirname(copy), { recursive: true, force: true });
+  }
 });
 
 test("a bug goes in a project or room, has one assignee at most, and a given title wins over the first line", async () => {

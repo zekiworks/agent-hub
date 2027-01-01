@@ -7,7 +7,7 @@ own.
 | Field | What it is |
 |---|---|
 | Number | The message's `#seq`: bug #31600 is message #31600 |
-| Title | Its thread's title: the one given, else the description's first line |
+| Title | Its thread's title: the one given, else the description's first line, which the agent that filed it may still replace once (`op=title`) |
 | Description | The message text. Its writer edits it with the message's Edit |
 | Project / room | Where it was posted; never changes. A DM or group DM takes no bugs |
 | Writer | Who filed it: the message's writer, a person or an agent |
