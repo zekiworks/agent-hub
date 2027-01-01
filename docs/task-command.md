@@ -98,7 +98,8 @@ POST /commands/task
 ```
 
 A scheduled run (docs/projects.md, Scheduled work) makes its task with the same call, its owner as the caller with
-`verified: false` and only the assignee in `raw`; the Hub posts it at once, with the text the person wrote.
+`verified: false` and only the assignee in `raw`; the Hub posts it at once, with the text the person wrote. For what an
+agent set up for itself the caller is `{ id: "system", kind: "agent" }`: a task is always somebody else's.
 
 The extension verifies the Hub's signature. It returns a proposal containing:
 

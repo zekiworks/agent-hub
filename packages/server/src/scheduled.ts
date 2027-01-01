@@ -4,9 +4,11 @@
 // who set it up or last changed or resumed it) and marked "⏰ Scheduled run": the agent is woken and answers it as any
 // task, the owner gets its done or rejected, and the Tasks service's history has it. At most one run a day, and none
 // while the last run's task is still open (one quiet notice says so). A run missed while the Hub was down is posted
-// once at its start, saying it is late, when at most 12 hours late; an older one is skipped with a notice. Only people
-// set up, change, pause and delete it: no agent schedules turns for agents (as reminders.ts). Kept in the database
-// (tables scheduled_tasks, scheduled_runs). "Schedule" alone is the GPU booking (schedule-routes.ts).
+// once at its start, saying it is late, when at most 12 hours late; an older one is skipped with a notice. An agent
+// may set up work for itself and delete it again (Can #50534): its runs are tasks from @system, never for another agent,
+// where a person is there to see and stop them (without one they are paused), at most AGENT_MAX of them, and as many
+// runs in any 22 hours, also when it deletes and sets up again. People change, pause and delete any. Kept in the database (tables
+// scheduled_tasks, scheduled_runs, scheduled_own_runs). "Schedule" alone is the GPU booking (schedule-routes.ts).
 import type { Database } from "bun:sqlite";
 import {
   SCHEDULED_RUNS_SHOWN,
@@ -38,6 +40,12 @@ const MAX_HOLD_MS = 168 * HOUR_MS;
 /** Like the Hub's other notices: an offline agent still gets it when back within a day. */
 const NOTICE_HOLD_MS = 24 * HOUR_MS;
 const MAX_TEXT_CHARS = 4000;
+/** How much scheduled work an agent can have set up for itself, in all conversations together, paused or not. */
+const AGENT_MAX = 10;
+/** Within this an agent gets at most AGENT_MAX runs of its own work: a day, less the hours a run may come early after a late one. */
+const AGENT_DAY_MS = 22 * HOUR_MS;
+/** How long a run of an agent's own work is remembered: one still open after that no longer keeps back what replaced it. */
+const AGENT_RUNS_KEPT_MS = 30 * 24 * HOUR_MS;
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /** Monday first, as people read a week. */
 const WEEK = [1, 2, 3, 4, 5, 6, 0];
@@ -63,6 +71,12 @@ interface ScheduledRow {
   updated_at: number;
   updated_by: string;
 }
+
+/** An agent's scheduled work for itself (Can #50534): a person's has the person as its owner, never its agent. */
+const isOwn = (row: ScheduledRow): boolean => row.owner === row.assignee;
+
+/** A run's task still waits for its agent: open or accepted, not done, rejected or withdrawn. */
+const stillOpen = (run: Message): boolean => !run.deletedAt && !!taskOf(run)?.assignees.some((a) => a.state === "open" || a.state === "accepted");
 
 interface RunRow {
   id: number;
@@ -168,13 +182,14 @@ export class ScheduledWork {
     return { scheduled: rows.map((row) => this.view(row)) };
   }
 
-  /** POST /api/scheduled: a person who is a member sets one up, and is its owner. */
+  /** POST /api/scheduled: a member sets one up, and is its owner: a person for an agent there, an agent for itself. */
   async create(req: Request): Promise<ScheduledTaskResponse> {
     const body = await readJsonObject(req);
-    const person = this.person(req, body);
+    const writer = this.writer(req, body);
     if (typeof body.conversationId !== "string") throw new HttpError(400, "conversationId must be a conversation id");
-    const conversation = this.memberOf(body.conversationId, person);
-    const fields = this.fields(body, conversation);
+    const conversation = this.memberOf(body.conversationId, writer);
+    const fields = this.fields(writer.kind === "agent" ? { assignee: writer.id, ...body } : body, conversation);
+    if (writer.kind === "agent") this.allowOwn(writer, fields.assignee, conversation);
     const now = this.now();
     const id = Number(
       this.db
@@ -182,11 +197,12 @@ export class ScheduledWork {
           `INSERT INTO scheduled_tasks (conversation_id, owner, assignee, text, days, minute, time_zone, next_due_at, created_at, updated_at, updated_by)
            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?2)`
         )
-        .run(conversation.id, person.id, fields.assignee, fields.text, fields.days, fields.minute, fields.timeZone, nextRunAt(fields.days, fields.minute, fields.timeZone, now), now)
+        .run(conversation.id, writer.id, fields.assignee, fields.text, fields.days, fields.minute, fields.timeZone, nextRunAt(fields.days, fields.minute, fields.timeZone, now), now)
         .lastInsertRowid
     );
     const row = this.row(id)!;
-    this.notice(conversation, `@${person.id} set up scheduled work: ${this.line(row)}. Each run is a task from @${person.id}.`, person.id);
+    const whose = isOwn(row) ? "A person here can change, pause or delete it." : `Each run is a task from @${writer.id}.`;
+    this.notice(conversation, `@${writer.id} set up scheduled work${isOwn(row) ? " for itself" : ""}: ${this.line(row)}. ${whose}`, writer.id);
     this.ctx.hub.scheduledChanged(conversation);
     return { scheduled: this.view(row) };
   }
@@ -194,13 +210,19 @@ export class ScheduledWork {
   /**
    * POST /api/scheduled/:id (change it: the fields again), …/pause, …/resume, …/delete: any person who is a member
    * (stopping one must be easy). Whoever changes or resumes it becomes its owner, as its runs are then posted as theirs;
-   * each step is a quiet notice in the conversation.
+   * each step is a quiet notice in the conversation. An agent deletes what it set up for itself, nothing else, and not
+   * what a person paused.
    */
   async change(req: Request, id: number, action: string | undefined): Promise<ScheduledTaskResponse> {
     const body = await readJsonObject(req);
-    const person = this.person(req, body);
+    const person = this.writer(req, body);
     const row = this.row(id);
     if (!row) throw new HttpError(404, `Unknown scheduled task ${id}`);
+    if (person.kind === "agent") {
+      if (row.owner !== person.id) throw new HttpError(403, `Scheduled task ${id} is @${row.owner}'s: an agent deletes only what it set up for itself`);
+      if (action !== "delete") throw new HttpError(403, "An agent deletes its own scheduled work and sets it up anew; people change, pause and resume it");
+      if (row.paused_at !== null) throw new HttpError(403, `@${row.paused_by} paused it: a person resumes or deletes it`);
+    }
     const conversation = this.memberOf(row.conversation_id, person);
     const now = this.now();
     const owner = person.id === row.owner ? "" : ` Its runs are now tasks from @${person.id}.`;
@@ -273,9 +295,11 @@ export class ScheduledWork {
     // Archived by a person, the conversation stays quiet (as for reminders); archived for being quiet, a run brings it back.
     if (conversation.archived && !conversation.archivedIdle) return this.skip(row, due, "archived", skipTo, conversation);
     // Runs are posted as their owner: one who left (or is no longer a person here) pauses it until a person resumes it.
+    // An agent's own pauses when no person is left to see it (Codex #50581).
     if (!this.ownerIn(row, conversation)) {
       this.db.query("UPDATE scheduled_tasks SET paused_at = ?2, paused_by = ?3 WHERE id = ?1").run(row.id, now, SYSTEM_AGENT_ID);
-      this.notice(conversation, `Paused scheduled work: ${this.line(row)}. Its runs are tasks from @${row.owner}, who is no longer in this conversation; a person here can resume it and become its owner.`);
+      const why = isOwn(row) ? "No person is in this conversation any more to see it" : `Its runs are tasks from @${row.owner}, who is no longer in this conversation`;
+      this.notice(conversation, `Paused scheduled work: ${this.line(row)}. ${why}; a person here can resume it and become its owner.`);
       this.ctx.hub.scheduledChanged(conversation);
       return;
     }
@@ -289,15 +313,25 @@ export class ScheduledWork {
       .query<RunRow, [number]>("SELECT * FROM scheduled_runs WHERE scheduled_id = ?1 AND outcome = 'posted' ORDER BY id DESC LIMIT 1")
       .get(row.id);
     const lastTask = last?.seq ? this.ctx.db.getMessage(last.seq) : null;
-    // Its task still waits for its agent: open or accepted, not done, rejected or withdrawn.
-    if (lastTask && !lastTask.deletedAt && taskOf(lastTask)?.assignees.some((assignee) => assignee.state === "open" || assignee.state === "accepted")) {
+    if (lastTask && stillOpen(lastTask)) {
       return this.skip(row, due, "open", skipTo, conversation, { text: `Skipped the ${when} run: the last run #${lastTask.seq} is still open.`, replyTo: lastTask.seq });
+    }
+    if (isOwn(row)) {
+      const kept = this.ownRunOpen(row.assignee);
+      if (kept) {
+        const text = `Skipped the ${when} run of ${this.line(row)}: @${row.assignee} has not finished a run of the work it deleted${kept.conversationId === conversation.id ? `, #${kept.seq}` : ""}.`;
+        return this.skip(row, due, "open", skipTo, conversation, { text });
+      }
+      const { n } = this.db.query<{ n: number }, [string, number]>("SELECT COUNT(*) AS n FROM scheduled_own_runs WHERE agent = ?1 AND at > ?2").get(row.assignee, now - AGENT_DAY_MS)!;
+      if (n >= AGENT_MAX) {
+        return this.skip(row, due, "limit", skipTo, conversation, { text: `Skipped the ${when} run of ${this.line(row)}: @${row.assignee} had ${n} runs of its own scheduled work in the last 22 hours, the most an agent can have.` });
+      }
     }
     const extensions = this.ctx.extensions;
     if (!extensions) return this.failed(row, "the task extension is not configured");
     let prepared: ScheduledTaskPost;
     try {
-      prepared = await extensions.scheduledTask(row.owner, conversation, row.assignee);
+      prepared = await extensions.scheduledTask(isOwn(row) ? SYSTEM_AGENT_ID : row.owner, conversation, row.assignee);
     } catch (error) {
       return this.failed(row, error instanceof Error ? error.message : String(error));
     }
@@ -315,18 +349,22 @@ export class ScheduledWork {
     const next = nextDueAfter(row.days, row.minute, row.time_zone, postedAt, postedAt);
     const late = postedAt - due > LATE_MS ? ` (late: was due ${when})` : "";
     const at = Date.now();
+    // An agent gets nothing it wrote itself: its own scheduled work comes from @system, which says whose words they are.
+    const own = isOwn(row);
+    const from = own ? SYSTEM_AGENT_ID : row.owner;
     // The task, the next due time and the run's record together or not at all (Codex #35179: a task written alone, its
     // run not recorded, was posted again at the next start while still open); seen by anyone only once all are kept.
     const posted = this.db.transaction((): { message: Message; conversation: Conversation } | undefined => {
       if (here.archived) this.ctx.db.setArchived(here.id, false);
       const posting = this.ctx.db.getConversation(here.id);
       if (!posting) return undefined;
-      const recipients = recipientsFor(this.ctx, posting, row.owner).map((participant) => participant.id);
+      const recipients = recipientsFor(this.ctx, posting, from).map((participant) => participant.id);
       const message = this.ctx.db.insertMessage({
         conversationId: posting.id,
-        from: row.owner,
-        fromKind: "human",
-        text: `${row.text}\n\n⏰ Scheduled run · ${scheduledWhen(row.days, row.minute, row.time_zone)}${late}`,
+        from,
+        fromKind: own ? "agent" : "human",
+        ...(own ? { systemSource: SCHEDULED_SYSTEM_SOURCE } : {}),
+        text: `${own ? `${SCHEDULED_SYSTEM_SOURCE}> @${row.assignee} set this up for itself: ` : ""}${row.text}\n\n⏰ Scheduled run · ${scheduledWhen(row.days, row.minute, row.time_zone)}${late}`,
         files: [],
         createdAt: at,
         recipients,
@@ -337,19 +375,39 @@ export class ScheduledWork {
       });
       this.db.query("UPDATE scheduled_tasks SET next_due_at = ?2 WHERE id = ?1").run(row.id, next);
       this.record(row.id, due, postedAt, "posted", message.seq);
+      if (own) {
+        this.db.query("DELETE FROM scheduled_own_runs WHERE at < ?1").run(postedAt - AGENT_RUNS_KEPT_MS);
+        this.db.query("INSERT INTO scheduled_own_runs (seq, agent, scheduled_id, at) VALUES (?1, ?2, ?3, ?4)").run(message.seq, row.assignee, row.id, postedAt);
+      }
       return { message, conversation: posting };
     })();
     if (!posted) return;
     if (here.archived) this.ctx.hub.conversationsChanged();
     // Its owner's own pages do not alert on it: they did not just write it.
-    this.ctx.hub.publishMessage(posted.message, posted.conversation, row.owner);
+    this.ctx.hub.publishMessage(posted.message, posted.conversation, own ? undefined : row.owner);
     this.ctx.hub.scheduledChanged(posted.conversation);
     await extensions.posted(posted);
   }
 
-  /** Its owner is a person, and a member: runs are posted as theirs. */
+  /** Its owner is a person, and a member: runs are posted as theirs. An agent's own needs any person there (agentIn looks for the agent). */
   private ownerIn(row: ScheduledRow, conversation: Conversation): boolean {
-    return this.ctx.hub.isHuman(row.owner) && conversation.members.includes(row.owner);
+    return isOwn(row) ? this.personIn(conversation) : this.ctx.hub.isHuman(row.owner) && conversation.members.includes(row.owner);
+  }
+
+  private personIn(conversation: Conversation): boolean {
+    return conversation.members.some((id) => this.ctx.hub.isHuman(id));
+  }
+
+  /** The task of a run of `agent`'s own work that is still open though that work is deleted: what replaced it waits for it. */
+  private ownRunOpen(agent: string): Message | undefined {
+    const runs = this.db
+      .query<{ seq: number }, [string]>("SELECT seq FROM scheduled_own_runs WHERE agent = ?1 AND scheduled_id NOT IN (SELECT id FROM scheduled_tasks) ORDER BY seq DESC")
+      .all(agent);
+    for (const { seq } of runs) {
+      const message = this.ctx.db.getMessage(seq);
+      if (message && stillOpen(message)) return message;
+    }
+    return undefined;
   }
 
   /** Its agent is an agent, and a member: runs are its tasks. */
@@ -454,21 +512,28 @@ export class ScheduledWork {
     };
   }
 
-  /** The writer of a request: a person signed in as themselves. An agent gets 403: no agent schedules turns for agents. */
-  private person(req: Request, body: Record<string, unknown>): ParticipantRecord {
+  /** The writer of a request: a person signed in as themselves, or an agent with its token. */
+  private writer(req: Request, body: Record<string, unknown>): ParticipantRecord {
     if (typeof body.from !== "string") throw new HttpError(400, "from must be a participant id");
     const writer = this.ctx.hub.knownParticipant(body.from.trim().toLowerCase());
     if (!writer) throw new HttpError(400, `Unknown participant "${body.from}"`);
     this.ctx.checkWriter(req, writer);
-    if (writer.kind !== "human") throw new HttpError(403, "Only people set up, change, pause or delete scheduled work");
     return writer;
   }
 
-  /** The conversation `person` manages scheduled work of: they must be a member (everyone is in #all). */
-  private memberOf(id: string, person: ParticipantRecord): Conversation {
+  /** An agent's own scheduled work (Can #50534): for nobody else, seen by a person, and not without end. */
+  private allowOwn(agent: ParticipantRecord, assignee: string, conversation: Conversation): void {
+    if (assignee !== agent.id) throw new HttpError(403, `An agent schedules work for itself only; ask a person to set it up for @${assignee}`);
+    if (!this.personIn(conversation)) throw new HttpError(403, "No person is in this conversation to see it; set it up where one is");
+    const { n } = this.db.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM scheduled_tasks WHERE owner = ?1").get(agent.id)!;
+    if (n >= AGENT_MAX) throw new HttpError(409, `You have ${n} scheduled tasks already, the most an agent can have: delete one first`);
+  }
+
+  /** The conversation `writer` manages scheduled work of: they must be a member (everyone is in #all). */
+  private memberOf(id: string, writer: ParticipantRecord): Conversation {
     const conversation = this.ctx.db.getConversation(id);
     if (!conversation) throw new HttpError(404, `Unknown conversation "${id}"`);
-    if (conversation.kind !== "all" && !conversation.members.includes(person.id)) throw new HttpError(403, `@${person.id} is not in ${conversation.id}`);
+    if (conversation.kind !== "all" && !conversation.members.includes(writer.id)) throw new HttpError(403, `@${writer.id} is not in ${conversation.id}`);
     return conversation;
   }
 
@@ -493,10 +558,11 @@ export class ScheduledWork {
     const days = (given as number[]).reduce((mask, d) => mask | (1 << d), 0);
     const time = typeof body.time === "string" ? TIME.exec(body.time.trim()) : null;
     if (!time) throw new HttpError(400, 'time must be a time of day, "HH:MM" (e.g. "02:00")');
-    if (typeof body.timeZone !== "string") throw new HttpError(400, 'timeZone must be a time zone, e.g. "Europe/Istanbul"');
+    // Left out, the Hub's own: an agent may not know where its people are.
+    if (body.timeZone !== undefined && typeof body.timeZone !== "string") throw new HttpError(400, 'timeZone must be a time zone, e.g. "Europe/Istanbul"');
     let timeZone: string;
     try {
-      timeZone = new Intl.DateTimeFormat("en-US", { timeZone: body.timeZone.trim() }).resolvedOptions().timeZone;
+      timeZone = new Intl.DateTimeFormat("en-US", { timeZone: body.timeZone?.trim() }).resolvedOptions().timeZone;
     } catch {
       throw new HttpError(400, `Unknown time zone "${body.timeZone}"`);
     }

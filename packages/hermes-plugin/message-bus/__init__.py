@@ -160,15 +160,22 @@ SCHEMA = {
         "adding duplicates ({op:\"update\", id, text, heading}); when one is stuck, set `blocked` to what is missing (\"\" "
         "clears it); {op:\"remove\", id}. You change only your own items. Tick a step only when it is done (`tick`: ids; "
         "`untick` undoes yours; a person's tick stays). If the list changed since you read it, nothing is changed and you "
-        "get it as it is now: reread it and apply your own changes again on the new version; never retry the same call blindly."
+        "get it as it is now: reread it and apply your own changes again on the new version; never retry the same call blindly. "
+        "Scheduled work (same as packages/client/src/tool.ts): to do something every week or every day, set it up for "
+        "yourself: op=scheduled with `to` or `message_id` for the conversation, `message` (what to do, for you to read "
+        "then), `days` ([\"mon\"]), `time` (\"09:00\") and optional `time_zone`. At each time @system posts it there as a task "
+        "for you, which starts your turn; answer it with op=done. At most one run a day, none while the last is still "
+        "open. Only for yourself, where a person is in the conversation, and only for work that is wanted: each run is a "
+        "paid turn. People can change, pause or delete it. Without `message`, op=scheduled lists what is set up there; "
+        "op=unschedule with `scheduled_id` deletes one of yours."
     ),
     "parameters": {
         "type": "object",
         "properties": {
             "op": {"type": "string", "enum": ["reply", "write", "send", "inbox", "show", "history", "search",
-                                               "tasks", "accept", "done", "reject", "withdraw", "verify", "signoff", "reopen", "eta", "related", "review", "home", "checklist", "title",
+                                               "tasks", "accept", "done", "reject", "withdraw", "verify", "signoff", "reopen", "eta", "related", "review", "home", "checklist", "scheduled", "unschedule", "title",
                                                "handoff", "email"],
-                   "description": "reply/write/send a message, read: inbox, show, history, search, the conversation's checklist, title a thread, pass a message that woke you on to other agents (handoff), or mail the Hub's people (email)"},
+                   "description": "reply/write/send a message, read: inbox, show, history, search, the conversation's checklist, its scheduled work and your own (scheduled, unschedule), title a thread, pass a message that woke you on to other agents (handoff), or mail the Hub's people (email)"},
             "message_id": {"type": "integer", "description": "a message's #number (reply, show, history, title, handoff)"},
             "to": {"type": "string", "description": "\"@all\", \"@id\", \"@{id1,id2}\" (\"@{@@project,id1,id2}\" for the group under that project) or \"@@project\" (write/send, history); email: the Hub people to mail, \"@can\" or \"@{can,umit}\""},
             "message": {"type": "string", "description": "message text (reply/write; Home update for home; optional caption for send); email: the mail's text, Markdown"},
@@ -235,6 +242,10 @@ SCHEMA = {
                     }}},
             "tick": {"type": "array", "items": {"type": "string"}, "description": "checklist: ids of your items that are done"},
             "untick": {"type": "array", "items": {"type": "string"}, "description": "checklist: ids of your items that are not done after all"},
+            "days": {"type": "array", "items": {"type": "string"}, "description": "scheduled: the weekdays it runs on, \"mon\" to \"sun\""},
+            "time": {"type": "string", "description": "scheduled: the time of day, \"09:00\""},
+            "time_zone": {"type": "string", "description": "scheduled: the time zone of `time`, e.g. \"Europe/Istanbul\" (default: the Hub's)"},
+            "scheduled_id": {"type": "integer", "description": "unschedule: the id op=scheduled lists"},
         },
         "required": ["op"],
     },
@@ -277,6 +288,25 @@ TASK_SCHEMA = {
         "additionalProperties": False,
     },
 }
+
+
+def weekday(name: str) -> int:
+    """A weekday by name ("mon", "Monday") as the Hub counts them, 0 = Sunday."""
+    days = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+    day = str(name).strip().lower()[:3]
+    if day not in days:
+        raise ValueError(f"\"{name}\" is no weekday: use \"mon\", \"tue\", \"wed\", \"thu\", \"fri\", \"sat\", \"sun\"")
+    return days.index(day)
+
+
+def scheduled_line(task: dict) -> str:
+    """One scheduled task as op=scheduled lists it, as in packages/client/src/tool.ts."""
+    if task.get("nextAt") is not None:
+        when = time.strftime("next run %Y-%m-%d %H:%M UTC", time.gmtime(task["nextAt"] / 1000))
+    else:
+        when = "paused" + (f" by @{task['pausedBy']}" if task.get("pausedBy") else "")
+    by = "set up by itself" if task["owner"] == task["assignee"] else f"from @{task['owner']}"
+    return f"{task['id']} · {task['when']} → @{task['assignee']}, {by}, {when}: {task['text']}"
 
 
 def _format_address(ids: list[str]) -> str:
@@ -690,6 +720,10 @@ class BusClient:
         """One step on task #seq (accept, done, reject, withdraw, verify, signoff, reopen), as in BusConnection.taskAction."""
         body = {"from": self.my_id(), **({"reason": reason} if reason else {})}
         return self._request("POST", f"/api/tasks/{seq}/{action}", json.dumps(body).encode())
+
+    def scheduled_post(self, step: str, body: dict) -> dict:
+        """Sets up (step "") or deletes ("/3/delete") scheduled work of this agent's own, as in BusConnection.schedule."""
+        return self._request("POST", f"/api/scheduled{step}", json.dumps({"from": self.my_id(), **body}).encode())
 
     def bug_eta(self, seq: int, hours: float) -> dict:
         """Bug #seq's ETA, `hours` from now (Can #34883), as in BusConnection.bugEta."""
@@ -1183,16 +1217,37 @@ def register(ctx: Any) -> None:
                         f"Open {mine}'s Home tab to read it. (you are @{me})")
             update = client.write({"to": "@status"}, args["message"], [])
             return sent(f"Published a Home update for {mine} through @status", update)
+        def conversation_of() -> tuple[str, str]:
+            """The conversation an op is about, and how to call it."""
+            if args.get("message_id") is not None:
+                found = client.get(f"/api/messages/{int(args['message_id'])}", {"as": me, "scope": "all"})
+                return found["message"]["conversationId"], f"the conversation of #{args['message_id']}"
+            if args.get("to"):
+                return named_project(args["to"].strip())["id"], args["to"].strip()
+            raise ValueError(f"{op} needs `to` (\"@@project\" or \"#room\") or `message_id` (that message's conversation).")
+
+        if op == "scheduled":
+            # Same as packages/client/src/tool.ts op=scheduled (Can #50534).
+            conversation_id, where = conversation_of()
+            if args.get("message") is None and args.get("days") is None and args.get("time") is None:
+                listed = client.get(f"/api/conversations/{urllib.parse.quote(conversation_id)}/scheduled", {"as": me})["scheduled"]
+                if not listed:
+                    return f"Nothing is scheduled in {where}. (you are @{me})"
+                return f"Scheduled in {where}:\n" + "\n".join(map(scheduled_line, listed)) + f"\n (you are @{me})"
+            if not (args.get("message") or "").strip() or not args.get("days") or not args.get("time"):
+                raise ValueError("scheduled needs `message` (what to do), `days` ([\"mon\"]) and `time` (\"09:00\"); with none of them it lists what is set up.")
+            work = {"text": args["message"], "days": [weekday(d) for d in args["days"]], "time": args["time"],
+                    **({"timeZone": args["time_zone"]} if args.get("time_zone") else {})}
+            made = client.scheduled_post("", {"conversationId": conversation_id, **work})["scheduled"]
+            return f"Set up in {where}:\n{scheduled_line(made)}\nEach run comes to you as a task from @system. (you are @{me})"
+        if op == "unschedule":
+            if args.get("scheduled_id") is None:
+                raise ValueError("unschedule needs `scheduled_id` (op=scheduled lists the ids).")
+            client.scheduled_post(f"/{int(args['scheduled_id'])}/delete", {})
+            return f"Scheduled task {args['scheduled_id']} is deleted; the tasks it posted stay. (you are @{me})"
         if op == "checklist":
             # Same as packages/client/src/tool.ts op=checklist (Ümit #12364, codex-ui #12379).
-            if args.get("message_id") is not None:
-                conversation_id = client.get(f"/api/messages/{int(args['message_id'])}", {"as": me, "scope": "all"})["message"]["conversationId"]
-                where = f"the conversation of #{args['message_id']}"
-            elif args.get("to"):
-                where = args["to"].strip()
-                conversation_id = named_project(where)["id"]
-            else:
-                raise ValueError("checklist needs `to` (\"@@project\" or \"#room\") or `message_id` (that message's conversation).")
+            conversation_id, where = conversation_of()
 
             def read() -> dict | None:
                 try:
@@ -1228,7 +1283,7 @@ def register(ctx: Any) -> None:
             if now is None:
                 return f"{where} has no checklist yet; start one with op=checklist base=0 and `ops` adding its first steps. (you are @{me})"
             return f"{format_checklist(now, where)}\n (you are @{me})"
-        raise ValueError("op must be reply, write, send, set, inbox, show, history, search, tasks, accept, done, reject, withdraw, verify, signoff, reopen, eta, related, review, title, handoff, email, home or checklist.")
+        raise ValueError("op must be reply, write, send, set, inbox, show, history, search, tasks, accept, done, reject, withdraw, verify, signoff, reopen, eta, related, review, title, handoff, email, home, checklist, scheduled or unschedule.")
 
     def handle_task(args: dict, **_: Any) -> str:
         op = args.get("op")

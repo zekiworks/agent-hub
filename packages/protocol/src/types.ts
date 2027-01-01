@@ -1351,7 +1351,7 @@ export interface ReminderCancelResponse {
 /**
  * Scheduled work (Ümit #33323): "every weekday at 2 am, @inkling runs the full test suite". On each of `days` at `time`
  * in `timeZone`, the Hub posts `text` in the conversation as a task for `assignee`, written by `owner` (the person who
- * set it up or last changed it), marked "⏰ Scheduled run". At most one run a day, and none while the last is open.
+ * set it up or last changed it; @system when an agent set it up for itself, `owner` = `assignee`, Can #50534), marked "⏰ Scheduled run". At most one run a day, and none while the last is open.
  */
 export interface ScheduledTask {
   id: number;
@@ -1384,12 +1384,13 @@ export const SCHEDULED_RUNS_SHOWN = 5;
 /**
  * One due time of a scheduled task: `posted` its task (`seq`, with the task's state now), or skipped: `open` (the last
  * run, `seq`, was still open), `missed` (the Hub was not running then, and it was more than 12 hours late), `left` (its
- * agent is no longer in the conversation) or `archived` (a person archived the conversation).
+ * agent is no longer in the conversation), `archived` (a person archived the conversation) or `limit` (the agent's own
+ * work had all the runs it may have in 22 hours).
  */
 export interface ScheduledRun {
   dueAt: number;
   at: number;
-  outcome: "posted" | "open" | "missed" | "left" | "archived";
+  outcome: "posted" | "open" | "missed" | "left" | "archived" | "limit";
   seq?: number;
   state?: TaskState;
 }
@@ -1401,16 +1402,18 @@ export interface ScheduledWorkResponse {
 
 /**
  * POST /api/scheduled sets one up; POST /api/scheduled/:id changes it (all fields again but `conversationId`, and the
- * person who changes it becomes its owner). People only, members of the conversation.
+ * person who changes it becomes its owner). Members of the conversation: people for any agent there, an agent for itself
+ * only (`assignee` may be left out), which can also delete its own.
  */
 export interface ScheduledTaskRequest {
   from: string;
   conversationId: string;
-  assignee: string;
+  assignee?: string;
   text: string;
   days: number[];
   time: string;
-  timeZone: string;
+  /** Left out: the Hub's own. */
+  timeZone?: string;
 }
 
 /** POST /api/scheduled[/:id[/pause|resume|delete]]: the scheduled task as it is now (delete: `deleted`, its id). */

@@ -110,6 +110,7 @@ const SKIP_WORDS: Record<Exclude<ScheduledRun["outcome"], "posted">, string> = {
   missed: "skipped: Agent Hub was not running",
   left: "skipped: its agent is no longer here",
   archived: "skipped: the conversation is archived",
+  limit: "skipped: the agent had all its own runs for 22 hours",
 };
 
 /** Its latest run, as a line: "Last run: ✓ done #123", or why it was skipped, and how many times in a row. */
@@ -141,7 +142,7 @@ function itemRow(conversationId: string, item: ScheduledTask): HTMLElement {
     item.pausedAt !== undefined
       ? `Paused${item.pausedBy && item.pausedBy !== SYSTEM_AGENT_ID ? ` by @${item.pausedBy}` : " (its owner left)"}`
       : `Next run ${at(item.nextAt ?? 0, item.timeZone)}`;
-  li.append(h("div", "sched-meta", `${next} · tasks from @${item.owner}`));
+  li.append(h("div", "sched-meta", `${next} · ${item.owner === item.assignee ? `@${item.owner} set it up for itself` : `tasks from @${item.owner}`}`));
   const last = lastRun(item);
   if (last) li.append(last);
   const note = h("span", "bug-note");
@@ -183,7 +184,7 @@ function drawList(root: HTMLElement, conversationId: string, items: ScheduledTas
   const list = h("ul", "sched-list");
   list.setAttribute("aria-label", "Scheduled tasks");
   list.append(...items.map((item) => itemRow(conversationId, item)));
-  root.append(list, h("p", "check-foot", "At most one run a day; none while the last run's task is still open. Anyone here can pause or delete one; whoever changes or resumes it becomes its owner."));
+  root.append(list, h("p", "check-foot", "At most one run a day; none while the last run's task is still open. Anyone here can pause or delete one; whoever changes or resumes it becomes its owner. An agent can set up work for itself."));
 }
 
 function drawForm(root: HTMLElement, conversationId: string, editing: ScheduledTask | undefined): void {
@@ -241,7 +242,7 @@ function drawForm(root: HTMLElement, conversationId: string, editing: ScheduledT
   const when = h("div", "sched-when-row");
   when.append(labelled("Time", time), labelled("Time zone", zone));
   const note = h("p", "bug-note");
-  if (editing && editing.owner !== state.me) note.textContent = `Saving makes you its owner: its runs will be tasks from you, not from @${editing.owner}.`;
+  if (editing && editing.owner !== state.me) note.textContent = `Saving makes you its owner: its runs will be tasks from you, not from @${editing.owner === editing.assignee ? SYSTEM_AGENT_ID : editing.owner}.`;
   const save = h("button", "bug-new", editing ? "Save" : "Set up");
   save.type = "submit";
   const row = h("div", "bug-form-row");

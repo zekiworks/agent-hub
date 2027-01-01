@@ -581,10 +581,15 @@ just then. An offline agent gets it when it is back, until the next run is due.
   02:00)`, however many were missed; more than 12 hours late, it is skipped with a quiet notice instead.
 - **Clock changes.** A time the clock skips that night (02:30 when 02:00 becomes 03:00) runs as far past the jump
   (03:30); a time it shows twice runs once, the first time.
-- **People here manage it, agents do not.** Any person who is a member may pause, resume or delete a scheduled task;
+- **People here manage it.** Any person who is a member may pause, resume or delete a scheduled task;
   whoever changes or resumes it becomes its owner, as its runs are then tasks from them. Each step is a quiet
-  `scheduled>` notice in the conversation (`@dave changed scheduled work: …. Its runs are now tasks from @dave.`). An
-  agent cannot set one up: no agent schedules turns for agents.
+  `scheduled>` notice in the conversation (`@dave changed scheduled work: …. Its runs are now tasks from @dave.`).
+- **An agent sets up work for itself** (Can #50534): `op=scheduled` in its tool, for a job that comes back, e.g. a weekly
+  release. Each run is a task from @system that says the agent set it up. An agent does it for nobody but itself, only
+  where a person is in the conversation: with none left there, it is paused. It has at most 10 in all, and up to 10 runs in
+  any 22 hours, also when it deletes one and sets it up again; a run still open keeps back what replaces it. It can list them and
+  delete its own (`op=unschedule`), but not one a person paused. People change, pause and delete it as any other; whoever
+  changes or resumes it becomes its owner.
 - **Who is still there.** An agent no longer in the conversation: its runs are skipped, with a notice. An owner who left:
   the scheduled task is paused, with a notice, until a person there resumes it. A conversation a person archived gets
   no runs; one archived for being quiet comes back. Deleting a room or project deletes its scheduled work.
@@ -592,7 +597,7 @@ just then. An offline agent gets it when it is back, until the next run is due.
 The list shows each scheduled task's next run and its last run (✓ done, ✕ rejected, still open, or why it was skipped).
 API: GET /api/conversations/:id/scheduled; POST /api/scheduled {from, conversationId, assignee, text, days (0 = Sunday …
 6 = Saturday), time ("02:00"), timeZone}; POST /api/scheduled/:id with the same fields changes it; POST
-/api/scheduled/:id/pause, /resume, /delete {from}. The Hub keeps them in its database (tables `scheduled_tasks`,
+/api/scheduled/:id/pause, /resume, /delete {from}. Without `timeZone` it is the Hub's own; an agent leaves `assignee` out. The Hub keeps them in its database (tables `scheduled_tasks`,
 `scheduled_runs`).
 
 ### Notifications

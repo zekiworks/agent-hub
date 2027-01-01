@@ -361,14 +361,14 @@ export class ExtensionRuntime {
 
   /**
    * A scheduled run's task (scheduled.ts; Ümit #33323): a plain task for `assignee` by `owner`, the person who set it
-   * up, made as their /task makes one (not from a signed-in session: the Hub posts it at its time). Only the assignee
+   * up (@system for what an agent set up for itself, Can #50534), made as their /task makes one (not from a signed-in session: the Hub posts it at its time). Only the assignee
    * is given to the extension, never the person's text, whose own leading @mentions would add assignees; the Hub posts
    * the text as written.
    */
   async scheduledTask(owner: string, conversation: Conversation, assignee: string): Promise<ScheduledTaskPost> {
     const answer = await this.call<CommandAnswer>("/commands/task", {
       v: 1,
-      caller: { id: owner, kind: "person", verified: false },
+      caller: owner === SYSTEM_AGENT_ID ? { id: owner, kind: "agent" } : { id: owner, kind: "person", verified: false },
       conversation,
       raw: `@${assignee} Scheduled run`,
       taskType: "task",

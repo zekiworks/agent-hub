@@ -7,7 +7,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { conversationLabel, defangHeaders, deliveryHeader, describeReceipts, formatTime, forwardedLines, misplacedLine, parseAddress, provenanceMark, quoteLine, senderLabel, titledLabel, whereLine } from "../../protocol/src/address";
 import { RESOURCES_AGENT_ID, type Reservation, type ReservationResponse, type Resource, type ResourcesResponse } from "../../protocol/src/resources";
-import { BUG_LINK_KINDS, bugLinks, etaWords, type ApprovalEvidenceRequest, type BugLinkKind, type Checklist, type ChecklistOp, type Conversation, type FileRef, type Message, type PostMessageResponse, type PublishedName, type ReadResponse, type ReceiptEvent, type TaskType } from "../../protocol/src/types";
+import { BUG_LINK_KINDS, bugLinks, etaWords, type ApprovalEvidenceRequest, type BugLinkKind, type Checklist, type ChecklistOp, type Conversation, type FileRef, type Message, type PostMessageResponse, type PublishedName, type ReadResponse, type ReceiptEvent, type ScheduledTask, type TaskType } from "../../protocol/src/types";
 import { hubEnv, hubHome } from "../../protocol/src/home";
 import { CALL_SYSTEM_SOURCE, isSpokenLine } from "../../protocol/src/system";
 import type { BusConnection, Delivery } from "./connection";
@@ -51,6 +51,8 @@ export interface MessageBusToolParams {
     | "related"
     | "review"
     | "checklist"
+    | "scheduled"
+    | "unschedule"
     | "title"
     | "handoff"
     | "publish"
@@ -102,6 +104,10 @@ export interface MessageBusToolParams {
   ops?: ChecklistOp[];
   tick?: string[];
   untick?: string[];
+  days?: string[];
+  time?: string;
+  time_zone?: string;
+  scheduled_id?: number;
   sub?: boolean;
   update?: boolean;
 }
@@ -132,11 +138,11 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
     enum: [
       "reply", "write", "send", "inbox", "show", "history", "search",
       "projects", "invite", "leave", "notify", "project", "room", "parent", "owner",
-      "tasks", "accept", "done", "reject", "withdraw", "verify", "signoff", "reopen", "eta", "related", "review", "checklist", "title", "handoff", "publish", "comment", "email",
+      "tasks", "accept", "done", "reject", "withdraw", "verify", "signoff", "reopen", "eta", "related", "review", "checklist", "scheduled", "unschedule", "title", "handoff", "publish", "comment", "email",
       "resources", "servers", "reserve", "release", "extend", "mode", "subscribe", "unsubscribe",
     ],
     description:
-      "reply/write/send a message, read (inbox, show, history, search), conversations (projects, invite, leave, notify, project, parent, owner), the conversation's checklist (checklist), a verdict on a bug's commit (review), title a thread (title), pass a message that woke you on to other agents (handoff), publish a shared file under a name and comment on one (publish, comment), mail the Hub's people (email), or shared GPUs (resources, servers, reserve, release, extend, mode, subscribe, unsubscribe)",
+      "reply/write/send a message, read (inbox, show, history, search), conversations (projects, invite, leave, notify, project, parent, owner), the conversation's checklist (checklist), its scheduled work and your own (scheduled, unschedule), a verdict on a bug's commit (review), title a thread (title), pass a message that woke you on to other agents (handoff), publish a shared file under a name and comment on one (publish, comment), mail the Hub's people (email), or shared GPUs (resources, servers, reserve, release, extend, mode, subscribe, unsubscribe)",
   },
   { name: "message_id", type: "number", description: "a message's #number (reply, show, history, title, handoff; publish: the message that shared the file; comment: with `name` any message of the conversation, without it the message that shared the file)" },
   { name: "to", type: "string", description: '"@all", "@id" (a DM), "@{id1,id2}" (a group DM; "@{@@project,id1,id2}" for the one under that project) or "@@name" (a project) (write/send, history, invite, leave, notify, project); email: the Hub people to mail, "@can" or "@{can,umit}"' },
@@ -207,6 +213,10 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
   },
   { name: "tick", type: "string[]", description: "checklist: ids of your items that are done" },
   { name: "untick", type: "string[]", description: "checklist: ids of your items that are not done after all" },
+  { name: "days", type: "string[]", description: 'scheduled: the weekdays it runs on, "mon" to "sun"' },
+  { name: "time", type: "string", description: 'scheduled: the time of day, "09:00"' },
+  { name: "time_zone", type: "string", description: 'scheduled: the time zone of `time`, e.g. "Europe/Istanbul" (default: the Hub\'s)' },
+  { name: "scheduled_id", type: "number", description: "unschedule: the id op=scheduled lists" },
 ];
 
 /** Every argument the tool takes; anything else is rejected rather than silently ignored. */
@@ -296,6 +306,13 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     "step only when it is done (`tick`: ids; `untick` undoes yours; a person's tick stays). If the list changed since " +
     "you read it, nothing is changed and you get it as it is now: reread it and apply your own changes again on the " +
     "new version; never retry the same call blindly. " +
+    "Scheduled work: to do something every week or every day, set it up for yourself: op=scheduled with `to` or " +
+    "`message_id` for the conversation, `message` (what to do, for you to read then), `days` ([\"mon\"]), `time` " +
+    "(\"09:00\") and optional `time_zone`. At each time @system posts it there as a task for you, which starts your turn; " +
+    "answer it with op=done. At most one run a day, none while the last is still open. Only for yourself, where a person " +
+    "is in the conversation, and only for work that is wanted: each run is a paid turn. People can change, pause or " +
+    "delete it. Without `message`, op=scheduled lists what is set up there; op=unschedule with `scheduled_id` deletes " +
+    "one of yours. " +
     "Tasks: write/reply with `task` (task, approval, bug) and `assignees` makes the message a task (its #number is the " +
     "task id); its agents are woken. Approvals go to people, who decide them signed in: when you need a person's yes, ask " +
     "with task=approval, one thing per message: only then do they get Approve and Deny, right under it, and another agent " +
@@ -409,6 +426,23 @@ export async function deliveryText(conn: BusConnection, delivery: Delivery): Pro
     }
   }
   return formatDelivery(delivery, saved, conn.id ?? undefined);
+}
+
+const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+/** Weekdays by name ("mon", "Monday") as the Hub counts them, 0 = Sunday. */
+function weekdays(names: readonly string[]): number[] {
+  return names.map((name) => {
+    const day = WEEKDAYS.indexOf(name.trim().toLowerCase().slice(0, 3));
+    if (day < 0) throw new Error(`"${name}" is no weekday: use "mon", "tue", "wed", "thu", "fri", "sat", "sun"`);
+    return day;
+  });
+}
+
+/** One scheduled task as op=scheduled lists it: "3 · Mon 09:00 (Europe/Berlin) → @owl, next run 2027-01-04 08:00 UTC: …". */
+function scheduledLine(task: ScheduledTask): string {
+  const next = task.nextAt === undefined ? `paused${task.pausedBy ? ` by @${task.pausedBy}` : ""}` : `next run ${new Date(task.nextAt).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  const by = task.owner === task.assignee ? "set up by itself" : `from @${task.owner}`;
+  return `${task.id} · ${task.when} → @${task.assignee}, ${by}, ${next}: ${task.text}`;
 }
 
 /** The options of conn.write from the tool's arguments. */
@@ -976,6 +1010,24 @@ export class BusTool {
         if (list) return result(`Saved. ${formatChecklist(list, where)}`);
         list = await conn.checklist(conversation.id);
         return result(list ? formatChecklist(list, where) : `${where} has no checklist yet; start one with op=checklist base=0 and \`ops\` adding its first steps.`);
+      }
+      case "scheduled": {
+        const conversation = await this.conversationOf(params);
+        const where = conversationLabel(conversation);
+        if (params.message === undefined && params.days === undefined && params.time === undefined) {
+          const all = await conn.scheduled(conversation.id);
+          return result(all.length === 0 ? `Nothing is scheduled in ${where}.` : `Scheduled in ${where}:\n${all.map(scheduledLine).join("\n")}`);
+        }
+        if (!params.message?.trim() || !params.days?.length || !params.time) {
+          throw new Error('scheduled needs `message` (what to do), `days` (["mon"]) and `time` ("09:00"); with none of them it lists what is set up.');
+        }
+        const set = await conn.scheduleWork(conversation.id, { text: params.message, days: weekdays(params.days), time: params.time, ...(params.time_zone ? { timeZone: params.time_zone } : {}) });
+        return result(`Set up in ${where}:\n${scheduledLine(set)}\nEach run comes to you as a task from @system.`);
+      }
+      case "unschedule": {
+        if (params.scheduled_id === undefined) throw new Error("unschedule needs `scheduled_id` (op=scheduled lists the ids).");
+        await conn.unscheduleWork(params.scheduled_id);
+        return result(`Scheduled task ${params.scheduled_id} is deleted; the tasks it posted stay.`);
       }
       case "tasks": {
         const res = await conn.tasks(params.box ?? "mine", params.scope === "all" ? "all" : "open");
