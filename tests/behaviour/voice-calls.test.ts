@@ -1294,7 +1294,8 @@ test("alone with a listening agent, someone who does not answer or never connect
   expect(can.closed).toBeUndefined();
 
   await umit.callRoom(room);
-  await until(() => can.people.length === 2, "both");
+  // In it with her sound: who leaves before that was not there.
+  await until(() => can.people.length === 2 && umit.heard.length > 0, "both");
   await can.call("zarife");
   await until(() => zarife.state.rings.length === 1, "the third's prompt");
   await umit.hangUp();
