@@ -7,10 +7,13 @@
 // device; Tools → "While you were away…" shows the last one again.
 import type { SummaryItem, SummaryResponse, SummarySection } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
-import { dateTime, errorText } from "./format";
+import { setReplyTo, showError } from "./composer";
+import { dateTime, errorText, relativeTime } from "./format";
 import { el, h } from "./html";
+import { hooks } from "./hooks";
 import { showWaiting } from "./inbox";
 import { conversationTitle, participantDisplayName, state } from "./state";
+import { fetchMessage } from "./text";
 
 const card = el<HTMLElement>("summary-card");
 const dialog = el<HTMLDialogElement>("summary-dialog");
@@ -34,13 +37,27 @@ let confirmedTo: number | undefined;
 /** Why the last dismiss did not go through, on the card of that time away only (Codex #35193: it showed on the next). */
 let dismissError: { to: number; text: string } | undefined;
 
+/** Why the last read failed: what shows is from before it (Codex #51057). */
+let readError: string | undefined;
+let retry: ReturnType<typeof setTimeout> | undefined;
+
 const HEADING = "While you were away…";
 /** Open on the card: what waits on the person (Ümit #36842); the rest folded. */
 const waitsOnYou = (kind: SummarySection["kind"]): boolean => kind === "approvals" || kind === "needs";
 /** Messages waiting for an answer shown in the summary (the most needing first); "See all" opens the Inbox. */
 const NEEDS_SHOWN = 5;
+/** Of those attended to, the latest on the card; the dialog has them all. */
+const ATTENDED_SHOWN = 5;
+/** After a read that failed, the next one, while the summary is in sight. */
+const RETRY_MS = 5_000;
 
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/** What waits on the person, and how much of it they have attended to: "1 approval waiting for you, 2 decided". */
+function waits({ count: n, attended = 0 }: SummarySection, one: string, many: string, waiting: string, done: string): string {
+  if (attended === 0) return `${count(n, one, many)} ${waiting}`;
+  return n === 0 ? `${count(attended, one, many)} ${done}` : `${count(n, one, many)} ${waiting}, ${attended} ${done}`;
+}
 
 /** A section's line: what happened, how often. */
 function line(section: SummarySection): string {
@@ -55,11 +72,11 @@ function line(section: SummarySection): string {
     case "verified":
       return `${count(n, "bug", "bugs")} verified`;
     case "approvals":
-      return `${count(n, "approval", "approvals")} waiting for you`;
+      return waits(section, "approval", "approvals", "waiting for you", "decided");
     case "blocked":
       return `${count(section.agents ?? n, "agent", "agents")} blocked`;
     case "needs":
-      return `${count(n, "message", "messages")} waiting for your answer`;
+      return waits(section, "message", "messages", "waiting for your answer", "answered");
   }
 }
 
@@ -84,6 +101,20 @@ function what(kind: SummarySection["kind"], item: SummaryItem): string {
   }
 }
 
+const ATTENDED: Record<NonNullable<SummaryItem["attended"]>, string> = { approved: "✓ You approved this", denied: "✕ You denied this", answered: "✓ You answered this" };
+
+/** Goes to message `seq` with the box ready for a reply to it: also to one decided already (Ümit #51042). */
+async function writeReply(seq: number): Promise<void> {
+  if (dialog.open) dialog.close();
+  try {
+    const { message } = await fetchMessage(seq);
+    await hooks.showMessage(seq);
+    setReplyTo(message);
+  } catch (err) {
+    showError(`Message #${seq}: ${errorText(err)}`);
+  }
+}
+
 function itemRow(kind: SummarySection["kind"], item: SummaryItem): HTMLLIElement {
   const li = h("li", "summary-item");
   // The message's own address (#/m/<n>, app.ts): its conversation opens, scrolled to it.
@@ -93,34 +124,58 @@ function itemRow(kind: SummarySection["kind"], item: SummaryItem): HTMLLIElement
     if (dialog.open) dialog.close();
   });
   const conversation = state.conversations.get(item.conversationId);
-  li.append(link, h("div", "summary-meta", `${what(kind, item)}${conversation ? ` · ${conversationTitle(conversation)}` : ""}`));
+  const meta = h("div", "summary-meta", `${what(kind, item)}${conversation ? ` · ${conversationTitle(conversation)}` : ""}`);
+  li.append(link, meta);
+  if (item.attended) {
+    li.classList.add("summary-attended");
+    meta.prepend(h("strong", `summary-${item.attended}`, ATTENDED[item.attended]), ` · ${relativeTime(item.at)} · `);
+  }
+  if (waitsOnYou(kind)) {
+    const comment = h("button", "link-btn summary-comment", "Comment");
+    comment.type = "button";
+    comment.title = "Write a reply to it";
+    comment.addEventListener("click", () => void writeReply(item.seq));
+    meta.append(" · ", comment);
+  }
   return li;
 }
 
-/** "See all": the Inbox's "For me", where every message waiting for an answer is (also those from before). */
-function seeAll(): HTMLLIElement {
+/**
+ * A button to those not shown here: "See all in your Inbox", its "For me", where every message waiting for an answer is
+ * (also those from before); or the rest of what the person attended to, in the dialog.
+ */
+function more(text: string, name: string, open: () => void): HTMLLIElement {
   const li = h("li", "summary-more");
-  const button = h("button", "link-btn summary-see-all", "See all in your Inbox");
+  const button = h("button", `link-btn ${name}`, text);
   button.type = "button";
   button.addEventListener("click", () => {
     if (dialog.open) dialog.close();
-    showWaiting();
+    open();
   });
   li.append(button);
   return li;
 }
 
-/** The sections, each a line that opens to its items (`all`: every one open, as in the dialog). */
-function sections(all: boolean): HTMLElement[] {
+/**
+ * The sections, each a line that opens to its items (`all`: every one open, as in the dialog). Drawn again in `box`,
+ * each stays open or folded as the person left it there.
+ */
+function sections(all: boolean, box: HTMLElement): HTMLElement[] {
+  const left = new Map([...box.querySelectorAll<HTMLDetailsElement>(".summary-section")].map((details) => [details.dataset.kind, details.open]));
   return (summary?.sections ?? []).map((section) => {
     const details = h("details", "summary-section");
     details.dataset.kind = section.kind;
-    details.open = all || waitsOnYou(section.kind);
+    details.open = left.get(section.kind) ?? (all || waitsOnYou(section.kind));
     const list = h("ul", "summary-items");
-    const items = section.kind === "needs" ? section.items.slice(0, NEEDS_SHOWN) : section.items;
-    list.append(...items.map((item) => itemRow(section.kind, item)));
-    if (section.kind === "needs" && section.count > items.length) list.append(seeAll());
-    else if (section.count > items.length) list.append(h("li", "summary-more", `and ${section.count - items.length} more`));
+    const waiting = section.items.filter((item) => !item.attended);
+    const shown = section.kind === "needs" ? waiting.slice(0, NEEDS_SHOWN) : waiting;
+    list.append(...shown.map((item) => itemRow(section.kind, item)));
+    if (section.kind === "needs" && section.count > NEEDS_SHOWN) list.append(more("See all in your Inbox", "summary-see-all", showWaiting));
+    else if (section.count > shown.length) list.append(h("li", "summary-more", `and ${section.count - shown.length} more`));
+    const attended = section.items.filter((item) => item.attended);
+    const latest = all ? attended : attended.slice(0, ATTENDED_SHOWN);
+    list.append(...latest.map((item) => itemRow(section.kind, item)));
+    if (attended.length > latest.length) list.append(more(`${attended.length - latest.length} more ${section.kind === "needs" ? "answered" : "decided"}`, "summary-see-attended", openDialog));
     details.append(h("summary", "summary-line", line(section)), list);
     return details;
   });
@@ -250,7 +305,7 @@ function render(): void {
     head.title = "Drag to move; double-click or double-tap to put it back";
     head.append(h("h2", "summary-heading", HEADING), dismiss);
     draggable(head);
-    card.replaceChildren(head, h("div", "summary-when", `Since ${dateTime(away.from)}`), ...sections(false));
+    card.replaceChildren(head, h("div", "summary-when", `Since ${dateTime(away.from)}`), ...sections(false, card), ...readNote());
     if (dismissError?.to === away.to) {
       const error = h("div", "summary-error", dismissError.text);
       error.setAttribute("role", "alert");
@@ -290,19 +345,43 @@ function renderDialog(): void {
     return;
   }
   const when = h("p", "dialog-hint", `${dateTime(away.from)} – ${dateTime(away.to)}`);
-  dialogBody.replaceChildren(when, ...(summary!.sections.length > 0 ? sections(true) : [h("p", "", "Nothing happened while you were away.")]));
+  dialogBody.replaceChildren(when, ...(summary!.sections.length > 0 ? sections(true, dialogBody) : [h("p", "", "Nothing happened while you were away.")]), ...readNote());
 }
+
+function openDialog(): void {
+  dialogBody.replaceChildren(); // Each section open again.
+  renderDialog();
+  dialog.showModal();
+}
+
+/** That what shows may be out of date, until a read goes through again. */
+function readNote(): HTMLElement[] {
+  if (!readError) return [];
+  const note = h("div", "summary-error", `This may be out of date: ${readError}. Trying again…`);
+  note.setAttribute("role", "status");
+  return [note];
+}
+
+const inSight = (): boolean => !card.hidden || dialog.open;
 
 /**
  * Fetches the summary (at the start, and on every `summary` frame: back after a time away, or dismissed elsewhere).
- * Only the latest read counts: an older one answering after a newer read or a dismiss is dropped (Codex #34963).
+ * Only the latest read counts: an older one answering after a newer read or a dismiss is dropped (Codex #34963). One
+ * that fails leaves what shows, saying so, and is made again while that is in sight (Codex #51057).
  */
 export async function refreshSummary(): Promise<void> {
   const read = ++reads;
+  clearTimeout(retry);
   let answer: SummaryResponse;
   try {
     answer = await api<SummaryResponse>("/api/summary");
-  } catch {
+  } catch (err) {
+    if (read !== reads || !inSight()) return;
+    readError = errorText(err);
+    render();
+    retry = setTimeout(() => {
+      if (inSight()) void refreshSummary();
+    }, RETRY_MS);
     return;
   }
   // The Hub's word that a time away is dismissed holds however late it comes: nothing undismisses one. The latest such
@@ -312,12 +391,24 @@ export async function refreshSummary(): Promise<void> {
   // Dismissed here: this read may have been answered before the dismiss reached the Hub.
   if (answer.away && answer.away.to === dismissedTo) answer.away.dismissed = true;
   summary = answer;
+  readError = undefined;
   render();
 }
 
+let changed: ReturnType<typeof setTimeout> | undefined;
+
+/** Something it lists may have changed, an approval decided, say: read again while it is in sight (Ümit #51031). */
+export function summaryItemsChanged(): void {
+  if (changed !== undefined || !inSight()) return;
+  // Several changes in a row are one read.
+  changed = setTimeout(() => {
+    changed = undefined;
+    void refreshSummary();
+  }, 300);
+}
+
 el<HTMLButtonElement>("summary-btn").addEventListener("click", () => {
-  renderDialog();
-  dialog.showModal();
+  openDialog();
   void refreshSummary();
 });
 el<HTMLButtonElement>("summary-close").addEventListener("click", () => dialog.close());

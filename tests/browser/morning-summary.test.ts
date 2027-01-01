@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BoxNeedsBody, NeedsResponse, PostMessageResponse, SummaryResponse } from "@agent-bus/protocol";
-import type { Page, WebSocketRoute } from "playwright-core";
+import type { Locator, Page, WebSocketRoute } from "playwright-core";
 import { startTaskExtension, type TaskExtension } from "../helpers";
 import type { BusConnection } from "../../packages/client/src/connection";
 import { browserTest, chromePath, closeBrowser, openSite, type OpenOptions, type OpenPage } from "../support/browser";
@@ -68,12 +68,13 @@ beforeAll(async () => {
       const { message } = (await req.json()) as BoxNeedsBody;
       const asks = message.text.includes("?");
       const urgent = message.text.includes("urgent");
+      if (message.text.includes("@ivy")) return Response.json({ verdicts: { d1: { needs: message.text.includes("colour"), p: 0.9 } } });
       return Response.json({ verdicts: { d1: { needs: asks, p: asks ? 0.7 : 0.1 }, omni: { needs: urgent, p: urgent ? 0.9 : 0.2 } } });
     },
   });
-  writeFileSync(path.join(dataDir, "attention-people.txt"), "zoe\n");
+  writeFileSync(path.join(dataDir, "attention-people.txt"), "zoe\nivy\n");
   hub = startHub({
-    humans: ["maya", "uma", "bob", "lee", "kim", "ana", "eve", "kai", "zoe"],
+    humans: ["maya", "uma", "bob", "lee", "kim", "ana", "eve", "kai", "zoe", "ivy", "lia"],
     dataDir,
     taskExtension: taskExt.url,
     boxes: { needs: { url: `http://127.0.0.1:${needsBox.port}`, role: "needs" } },
@@ -81,8 +82,9 @@ beforeAll(async () => {
   });
   alpha = await connectAgent(hub, "alpha");
   const ops = (await post<PostMessageResponse>(hub, "/api/messages", "maya", { from: "maya", to: "@@ops", text: "ops" })).conversation.id;
-  for (const human of ["uma", "lee", "kim", "ana", "eve", "kai"]) await post(hub, "/api/messages", human, { from: human, conversationId: ops, text: "here" });
+  for (const human of ["uma", "lee", "kim", "ana", "eve", "kai", "ivy"]) await post(hub, "/api/messages", human, { from: human, conversationId: ops, text: "here" });
   await alpha.connection.write({ to: "@@ops" }, "here", { wake: [] });
+  await post(hub, "/api/messages", "lia", { from: "lia", to: "@@garden", text: "here" });
   const give = async (text: string) =>
     (await post<PostMessageResponse>(hub, "/api/messages", "maya", { from: "maya", conversationId: ops, text, task: { type: "task", assignees: [alpha.id] } })).message.seq;
   ship = await give("Ship the build");
@@ -99,6 +101,8 @@ beforeAll(async () => {
     lookAndGo({ human: "eve" }),
     lookAndGo({ human: "kai" }),
     lookAndGo({ human: "zoe" }),
+    lookAndGo({ human: "ivy" }),
+    lookAndGo({ human: "lia" }),
   ]);
   left = Date.now();
   // While they are away.
@@ -106,6 +110,9 @@ beforeAll(async () => {
   await alpha.connection.taskAction(keys, "reject", "needs the staging password");
   await alpha.connection.write({ to: "@@ops" }, "@maya May I deploy?", { wake: [], task: { type: "approval" } });
   merge = (await alpha.connection.write({ to: "@@ops" }, "@uma May I merge the release branch?", { wake: [], task: { type: "approval" } })).message.seq;
+  for (const what of ["sell the boat", "paint the door", "feed the owl"]) await alpha.connection.write({ to: "@@ops" }, `@ivy May I ${what}?`, { wake: [], task: { type: "approval" } });
+  for (let n = 1; n <= 26; n++) await alpha.connection.write({ to: "@@garden" }, `@lia May I plant tree ${n}?`, { wake: [], task: { type: "approval" } });
+  await alpha.connection.write({ to: "@@ops" }, "@ivy Which colour for the door?", { wake: [] });
   for (const human of ["ana", "eve"]) await alpha.connection.write({ to: "@@ops" }, `@${human} May I archive the old logs?`, { wake: [], task: { type: "approval" } });
   // Seven questions for zoe: the oldest is the one both models say needs her.
   for (const text of ["urgent: which server do we restore?", ...[1, 2, 3, 4, 5, 6].map((n) => `Question ${n}: which colour?`)]) {
@@ -502,6 +509,86 @@ browserTest("back after a time away when nothing happened that concerns them, a 
     await page.waitForTimeout(200);
     expect(await page.locator("#summary-card").isHidden()).toBe(true);
     expect(await (await fetch(`${hub.url}/api/summary`, { headers: hub.as("bob") })).json()).toMatchObject({ away: { dismissed: false }, sections: [] });
+  } finally {
+    await context.close();
+  }
+}, 30_000);
+
+browserTest("an approval decided here or on another device is marked at once in the card, and no longer counts as waiting (Ümit #51031)", async () => {
+  const { page, context, errors } = await comeBack({ human: "ivy" });
+  try {
+    const card = page.locator("#summary-card");
+    await card.waitFor();
+    expect((await lines(page))[0]).toBe("3 approvals waiting for you");
+    const item = (what: string) => card.locator('[data-kind="approvals"] .summary-item', { hasText: what });
+    // What she folded or opened stays so when the card is drawn again.
+    await card.getByText("1 task done").click();
+
+    await item("sell the boat").getByRole("link").click();
+    const message = page.locator("#message-list .msg", { hasText: "May I sell the boat?" });
+    await message.getByRole("button", { name: /Approve/ }).first().click();
+    await item("sell the boat").getByText("✓ You approved this").waitFor({ timeout: 5000 });
+    const door = Number(/#(\d+)/.exec((await item("paint the door").getByRole("link").textContent())!)![1]);
+    await post(hub, `/api/tasks/${door}/reject`, "ivy", { from: "ivy", reason: "not now" });
+    await item("paint the door").getByText("✕ You denied this").waitFor({ timeout: 5000 });
+    expect((await lines(page))[0]).toBe("1 approval waiting for you, 2 decided");
+    expect(await card.locator(".summary-item .summary-link").first().textContent()).toContain("feed the owl");
+    expect(await card.locator('details[data-kind="done"]').evaluate((d) => (d as HTMLDetailsElement).open)).toBe(true);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/away.png` });
+
+    const owl = Number(/#(\d+)/.exec((await item("feed the owl").getByRole("link").textContent())!)![1]);
+    await post(hub, `/api/tasks/${owl}/done`, "ivy", { from: "ivy" });
+    await page.waitForFunction(() => document.querySelector("#summary-card .summary-line")?.textContent === "3 approvals decided");
+
+    const comment = async (row: Locator, quoted: string, text: string) => {
+      await row.getByRole("button", { name: "Comment" }).click({ timeout: 5000 });
+      await page.locator("#reply-bar", { hasText: quoted }).waitFor({ timeout: 5000 });
+      await page.locator("#composer-input").fill(text);
+      await page.keyboard.press("Enter");
+      await page.locator("#message-list .msg", { hasText: text }).waitFor({ timeout: 5000 });
+    };
+    // What she answers is marked, too.
+    const colour = card.locator('[data-kind="needs"] .summary-item', { hasText: "Which colour" });
+    await comment(colour, "Which colour", "Blue.");
+    await colour.getByText("✓ You answered this").waitFor({ timeout: 5000 });
+    // A word about one decided already is a reply to it, and decides nothing again (Ümit #51042).
+    await comment(item("sell the boat"), "sell the boat", "Not before May.");
+    expect(await item("sell the boat").getByText("✓ You approved this").isVisible()).toBe(true);
+    expect((await lines(page))[1]).toBe("1 message answered");
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/away-all.png` });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 30_000);
+
+browserTest("more that wait than it lists hide nothing she decided, and a read that fails says so and is made again (Codex #51057)", async () => {
+  const { page, context, errors } = await comeBack({ human: "lia" });
+  try {
+    const card = page.locator("#summary-card");
+    await card.waitFor();
+    expect((await lines(page))[0]).toBe("26 approvals waiting for you");
+    const { sections } = (await (await fetch(`${hub.url}/api/summary`, { headers: hub.as("lia") })).json()) as SummaryResponse;
+    const seqs = sections.find((section) => section.kind === "approvals")!.items.map((item) => item.seq);
+    const approve = (seq: number) => post(hub, `/api/tasks/${seq}/done`, "lia", { from: "lia" });
+    for (const seq of seqs.slice(0, 5)) await approve(seq);
+    await card.getByText("21 approvals waiting for you, 5 decided").waitFor({ timeout: 5000 });
+    expect(await card.getByText("✓ You approved this").count()).toBe(5);
+
+    // The one read that the last decision brings fails: what shows stays, says so, and comes right by itself.
+    let failed = 0;
+    await page.route("**/api/summary", (route) => (failed++ === 0 ? route.fulfill({ status: 503, json: { error: "busy" } }) : route.continue()));
+    await approve(seqs[5]!);
+    await card.getByText(/^This may be out of date: .*Trying again…$/).waitFor({ timeout: 5000 });
+    expect((await lines(page))[0]).toBe("21 approvals waiting for you, 5 decided");
+    await card.getByText("20 approvals waiting for you, 6 decided").waitFor({ timeout: 10_000 });
+    expect(await card.getByText("This may be out of date").count()).toBe(0);
+
+    // The latest five on the card, all of them behind the button.
+    expect(await card.getByText("✓ You approved this").count()).toBe(5);
+    await card.getByRole("button", { name: "1 more decided" }).click();
+    expect(await page.locator("#summary-dialog").getByText("✓ You approved this").count()).toBe(6);
+    expect(errors.filter((error) => !error.includes("503"))).toEqual([]);
   } finally {
     await context.close();
   }

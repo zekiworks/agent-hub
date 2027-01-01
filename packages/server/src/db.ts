@@ -2398,6 +2398,17 @@ export class BusDatabase {
     return this.needsMessages(person, since, limit, false);
   }
 
+  /** Messages marked as needing `person` that they have replied to since `since`, and when first (Ümit #51031). */
+  answeredNeeds(person: string, since: number): Array<{ seq: number; at: number }> {
+    return this.db
+      .query<{ seq: number; at: number }, [string, number]>(
+        `SELECT m.seq, MIN(r.created_at) AS at FROM messages m JOIN messages r ON r.reply_to_seq = m.seq AND r.from_id = ?1 AND r.deleted_at IS NULL
+         WHERE r.created_at >= ?2 AND m.deleted_at IS NULL AND EXISTS (SELECT 1 FROM needs_verdicts v WHERE v.person = ?1 AND v.seq = m.seq AND v.needs = 1)
+         GROUP BY m.seq`
+      )
+      .all(person, since);
+  }
+
   /** Whether a message before `beforeSeq` in `conversationId`, since `since`, was marked as needing `person`. */
   hasNeeds(person: string, conversationId: string, beforeSeq: number, since: number): boolean {
     return (

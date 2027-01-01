@@ -2569,15 +2569,19 @@ export interface SummaryItem {
   /** Blocked items: a task turned down, or a tool's request that expired unanswered; and the reason given. */
   why?: "rejected" | "expired";
   reason?: string;
+  /** What the person did with it since they went away, at `at`: kept beside those that still wait (Ümit #51031). */
+  attended?: "approved" | "denied" | "answered";
 }
 
 export interface SummarySection {
   kind: SummaryKind;
-  /** All of them; `items` holds 20: the newest, or for "needs" those most models say need the person, surest first. */
+  /** All of them, of approvals and "needs" those that still wait; `items` holds 20 of them: the newest, or for "needs" those most models say need the person, surest first; then all those attended to. */
   count: number;
   items: SummaryItem[];
   /** "blocked": how many agents. */
   agents?: number;
+  /** How many the person has attended to (SummaryItem.attended), beside `count`. */
+  attended?: number;
 }
 
 /**

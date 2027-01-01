@@ -10,7 +10,7 @@ import type { NeedsJudge } from "./needs";
 
 /** How long without Agent Hub in front is a time away. */
 export const AWAY_MS = 6 * 3600_000;
-/** Each section's items at most (the newest); its count is of all. */
+/** Each section's items at most (the newest), beside those the person has attended to; its count is of all. */
 const ITEMS = 20;
 const TITLE_CHARS = 100;
 
@@ -119,11 +119,14 @@ export class Summary {
       }
       if (items.length === 0) return undefined;
       items.sort((a, b) => (ranks.get(b.seq) ?? 0) - (ranks.get(a.seq) ?? 0) || b.at - a.at || b.seq - a.seq);
+      const attended = items.filter((item) => item.attended);
       return {
         kind,
-        count: items.length,
-        items: items.slice(0, ITEMS),
+        count: items.length - attended.length,
+        // What was attended to is there whole: pushed out by 20 that wait, a tap on the wrong one would go unseen (Codex #51057).
+        items: [...items.filter((item) => !item.attended).slice(0, ITEMS), ...attended],
         ...(kind === "blocked" ? { agents: new Set(items.map((item) => item.by)).size } : {}),
+        ...(attended.length > 0 ? { attended: attended.length } : {}),
       };
     };
     /** Each assignee (one `who` takes) who took `state` on a task while away, and when. */
@@ -163,6 +166,12 @@ export class Summary {
       const m = message(seq);
       return m ? [{ message: m, by: m.from, at: m.createdAt }] : [];
     });
+    // Those they decided since stay, saying so: gone without a word, a tap on the wrong one would go unseen (Ümit #51031).
+    for (const seq of db.taskSeqs("approval", ["done", "rejected"], { assignee: person, from, to: Date.now() })) {
+      const m = message(seq);
+      const mine = m && taskOf(m)?.assignees.find((a) => a.id === person);
+      if (mine?.at !== undefined && mine.at >= from) approvals.push({ message: m!, by: m!.from, at: mine.at, attended: mine.state === "done" ? "approved" : "denied" });
+    }
     // Agents blocked while away (i9: only what was recorded with its time): each agent that turned a task down (two
     // declining one task are two; Codex #34963), and a tool's request to this person that nobody answered in time.
     const blocked: Draft[] = [
@@ -178,6 +187,11 @@ export class Summary {
       const yes = Object.values(verdicts).filter((v) => v.needs);
       return [{ message: m, by: m.from, at: m.createdAt, rank: yes.length + Math.max(0, ...yes.map((v) => v.p)) }];
     });
+    const listed = new Set([...approvals, ...needs].map((draft) => draft.message.seq));
+    for (const { seq, at } of db.answeredNeeds(person, from)) {
+      const m = listed.has(seq) ? undefined : message(seq);
+      if (m) needs.push({ message: m, by: m.from, at, attended: "answered" });
+    }
 
     // What needs the person first (Ümit #36842), then what agents could not do, then what happened.
     const sections = [

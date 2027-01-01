@@ -2215,7 +2215,7 @@ button:disabled {
   color: var(--success);
 }
 .msg-check-changes > strong {
-  color: var(--danger);
+  color: var(--error);
 }
 /* ✓ Approve and ✕ Deny under an approval filed for me (approvalButtons, inbox.ts; Ümit #49552). */
 .msg-decide {
@@ -2830,6 +2830,21 @@ button:disabled {
   font-size: 12px;
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+
+/* What I have attended to since: what I did, in another colour, and the message still to open (Ümit #51031). */
+.summary-attended .summary-link {
+  color: var(--muted);
+}
+.summary-approved,
+.summary-answered {
+  color: var(--success);
+}
+.summary-denied {
+  color: var(--error);
+}
+.summary-comment {
+  font-size: inherit;
 }
 
 .summary-error {
