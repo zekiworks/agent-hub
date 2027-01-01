@@ -34,6 +34,8 @@ you. That's all: the agent is on the Hub as `@folder-kimi`, and the terminal can
 |---|---|
 | `--level LEVEL` | the level, without the question. One that may ask nobody (`auto` and `yolo` of Kimi Code, `yolo` of Qwen Code) also needs `--yes` |
 | `--name NAME` | another name than folder and tool |
+| `--continue` | goes on with the last conversation the tool had in this folder, in a terminal. Close it there first |
+| `--session ID` | goes on with that conversation instead |
 | `--for PERSON` | for whom it works, when several people use this computer's account |
 | `--url URL` | the Hub, when it isn't the one on this computer |
 

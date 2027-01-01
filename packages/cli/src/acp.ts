@@ -6,7 +6,7 @@ import { homedir, hostname } from "node:os";
 import path from "node:path";
 import type { Writable } from "node:stream";
 import { createInterface } from "node:readline/promises";
-import { AcpError, AcpTool, AUTH_REQUIRED, type ToolLevel } from "../../acp-host/src/acp";
+import { AcpError, AcpTool, AUTH_REQUIRED, pastSessions, type PastSession, type ToolLevel } from "../../acp-host/src/acp";
 import { ask, hostPaths, SERVICE_VAR, type HostState } from "../../acp-host/src/host";
 import { holderOf } from "../../acp-host/src/holder";
 import { TOOLS, type HostedTool } from "../../acp-host/src/tools";
@@ -15,12 +15,14 @@ import { envBusUrl, realFolder } from "../../client/src/runtime";
 import { slugifyId } from "../../protocol/src/address";
 
 export const ACP_USAGE = `Usage: agent-hub acp TOOL [--level LEVEL] [--name NAME] [--for PERSON] [--yes] [--url http://HUB:7800]
+                         [--continue | --session ID]
        agent-hub acp list
        agent-hub acp open @AGENT
        agent-hub acp stop|start|remove @AGENT
        agent-hub acp allow TOOL [--level LEVEL,LEVEL] [--for PERSON] [--yes]
        agent-hub acp disallow TOOL [--for PERSON]
 TOOL is one of ${Object.keys(TOOLS).join(", ")}. It runs in this folder, in Agent Hub: close the terminal and it stays.
+--continue: with the last conversation TOOL had here in a terminal; --session: with that one. Close it there first.
 allow: the website may start TOOL in this folder, at these levels, for you as an administrator there.`;
 
 const SERVICE = "agent-hub-acp";
@@ -73,7 +75,7 @@ export async function runAcp(args: string[]): Promise<number> {
   const id = (allow ? rest.shift() : what) ?? "";
   const tool = TOOLS[id];
   if (!tool) throw new Error(`Agent Hub can't run "${id}" itself. It can run: ${Object.keys(TOOLS).join(", ")}`);
-  const opts: { level?: string; name?: string; person?: string; yes?: boolean; url?: string } = {};
+  const opts: StartOptions = {};
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i]!;
     const value = (): string => {
@@ -81,7 +83,10 @@ export async function runAcp(args: string[]): Promise<number> {
       if (v === undefined) throw new Error(`${arg} needs a value`);
       return v;
     };
+    if ((arg === "--continue" || arg === "--session") && opts.past) throw new Error("Name one conversation: --continue or --session ID");
     if (arg === "--level") opts.level = value();
+    else if (arg === "--continue" && !allow) opts.past = "last";
+    else if (arg === "--session" && !allow) opts.past = { id: value() };
     else if (arg === "--name" && !allow) opts.name = value();
     else if (arg === "--for") opts.person = value().replace(/^@/, "").toLowerCase();
     else if (arg === "--url") opts.url = value().replace(/\/+$/, "");
@@ -130,20 +135,24 @@ interface StartOptions {
   person?: string;
   yes?: boolean;
   url?: string;
+  /** Goes on with a conversation from a terminal (Can #51000): the last of this folder, or the one named. */
+  past?: "last" | { id: string };
 }
 
-/** The tool in this folder: what runs it, and its levels. */
-async function here(tool: HostedTool): Promise<{ command: string[]; folder: string; levels: ToolLevel[] }> {
+/** The tool in this folder: what runs it, and its levels; with `past`, undefined when that conversation is not closed yet. */
+async function here(tool: HostedTool, past?: StartOptions["past"]): Promise<{ command: string[]; folder: string; levels: ToolLevel[]; session?: PastSession } | undefined> {
   const program = Bun.which(tool.command[0]!);
   if (!program) throw new Error(`${tool.name} isn't installed here (no "${tool.command[0]}" on the PATH).`);
   const folder = realFolder(process.cwd());
   if (folder === homedir() || folder === "/") throw new Error("Start it in the project's folder: here it could change everything you have.");
   const command = [program, ...tool.command.slice(1)];
-  const { levels, version } = await levelsOf(command, folder, tool);
+  const session = past && (await pastSession(command, folder, tool, past));
+  if (session && !(await closedInTerminal(session))) return undefined;
+  const { levels, version } = await levelsOf(command, folder, tool, session);
   say(`${tool.name} ${version} in ${folder}`);
   if (version && version !== tool.tried) say(`(Agent Hub was tried with ${tool.tried} of it.)`);
   if (levels.length === 0 && !tool.unasked) throw new Error(`${tool.name} did not say which levels it has. Without one, nobody knows what it would do without asking.`);
-  return { command, folder, levels };
+  return { command, folder, levels, ...(session ? { session } : {}) };
 }
 
 /** For whom it works here, allowed on the website if they have not yet; undefined when they don't. */
@@ -158,7 +167,7 @@ async function personFor(opts: StartOptions): Promise<string | undefined> {
 
 /** `acp allow`: what the website may start is fixed here, at the computer, and nothing else can be started from there. */
 async function allowWebsite(id: string, tool: HostedTool, opts: StartOptions): Promise<number> {
-  const { command, folder, levels } = await here(tool);
+  const { command, folder, levels } = (await here(tool))!;
   const asking = levels.filter((l) => !tool.asksNobody.includes(l.id));
   const allowed = opts.level === undefined ? asking : [...new Set(opts.level.split(",").map((given) => levelNamed(tool, levels, given.trim())))];
   // Saved without a level, it would start at the tool's own, whatever that asks.
@@ -176,7 +185,9 @@ async function allowWebsite(id: string, tool: HostedTool, opts: StartOptions): P
 }
 
 async function startAgent(id: string, tool: HostedTool, opts: StartOptions): Promise<number> {
-  const { command, folder, levels } = await here(tool);
+  const start = await here(tool, opts.past);
+  if (!start) return 1;
+  const { command, folder, levels, session } = start;
   const chosen = await chooseLevel(tool, levels, opts);
   if (!chosen) return 1;
   const paths = hostPaths();
@@ -189,7 +200,7 @@ async function startAgent(id: string, tool: HostedTool, opts: StartOptions): Pro
   const name = slugifyId(opts.name?.replace(/^@/, "") ?? `${path.basename(folder)}-${id}`);
   if (!name) throw new Error("Give it a name: --name NAME");
   const before = new Set((await ask(paths, { op: "state" })).agents.map((a) => a.name));
-  await ask(paths, { op: "start", agent: { name, person, tool: id, command, folder, path: process.env.PATH ?? "", level: chosen.level } });
+  await ask(paths, { op: "start", agent: { name, person, tool: id, command, folder, path: process.env.PATH ?? "", level: chosen.level, ...(session ? { session: session.id } : {}) } });
   // Up before this says so: what keeps it from starting is said here, not found out later.
   for (const end = Date.now() + START_MS; Date.now() < end; await Bun.sleep(200)) {
     const mine = (await ask(paths, { op: "state" })).agents.find((a) => !before.has(a.name) && a.folder === folder && a.tool === id);
@@ -203,22 +214,60 @@ async function startAgent(id: string, tool: HostedTool, opts: StartOptions): Pro
   return 0;
 }
 
-/** Starts the tool once to ask which levels it has, and whether it is signed in. No model runs. */
-async function levelsOf(command: string[], folder: string, tool: HostedTool): Promise<{ levels: ToolLevel[]; version: string }> {
+/** Runs the tool for a moment, to ask it something. No model runs. */
+async function probe<T>(command: string[], folder: string, tool: HostedTool, work: (running: AcpTool) => Promise<T>): Promise<T> {
   const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
   const nothing = (): void => {};
   const running = new AcpTool(command, folder, { ...env, AGENT_HUB_HOSTED: "1" }, { text: nothing, call: nothing, plan: nothing, level: nothing, ask: async () => undefined, exit: nothing });
   try {
     await running.start();
-    const { levels } = await running.open([]);
-    await running.discard();
-    return { levels, version: running.version };
+    return await work(running);
   } catch (error) {
     if (error instanceof AcpError && error.code === AUTH_REQUIRED) throw new Error(`${tool.name} isn't signed in on this computer. Run \`${tool.signIn}\`, then this command again.`);
     throw new Error(`${tool.name} could not be started: ${(error as Error).message}`);
   } finally {
     await running.kill();
   }
+}
+
+/** Which conversation `past` means; one that an agent here has is that agent's. */
+async function pastSession(command: string[], folder: string, tool: HostedTool, past: NonNullable<StartOptions["past"]>): Promise<PastSession> {
+  let known: PastSession[];
+  if (tool.past) {
+    const listed = spawnSync(command[0]!, tool.past(folder), { cwd: folder, encoding: "utf8" });
+    if (listed.status !== 0) throw new Error(`${tool.name} did not list its conversations: ${listed.stderr?.trim() || listed.error?.message || "no answer"}`);
+    known = pastSessions(JSON.parse(listed.stdout), folder);
+  } else known = await probe(command, folder, tool, (running) => running.sessions());
+  const agents = (await ask(hostPaths(), { op: "state" }).catch(() => undefined))?.agents ?? [];
+  const holder = (id: string) => agents.find((agent) => agent.session === id);
+  const found = past === "last" ? known.find((s) => !holder(s.id)) : (known.find((s) => s.id === past.id) ?? { id: past.id, title: "", at: 0 });
+  if (!found) throw new Error(`${tool.name} has no conversation in ${folder} that Agent Hub doesn't have already.`);
+  const has = holder(found.id);
+  if (has) throw new Error(`@${has.name} has this conversation already.`);
+  return found;
+}
+
+/** Said before anything touches it: two programs on one conversation mix it up, and a window of its own nobody here sees. */
+async function closedInTerminal(session: PastSession): Promise<boolean> {
+  say(`It goes on with ${session.title ? `“${session.title}”` : session.id}${session.at ? `, last used ${new Date(session.at).toLocaleString()}` : ""}.`);
+  const warning = "If it is still open in a terminal, close it there first: two windows on one conversation mix it up.";
+  if (!process.stdin.isTTY) {
+    say(warning);
+    return true;
+  }
+  if (/^y(es)?$/i.test(await question(`${warning} Is it closed? [y/N] `))) return true;
+  say("Nothing was started.");
+  return false;
+}
+
+/** The levels of the tool, and of the conversation it is to go on with. */
+async function levelsOf(command: string[], folder: string, tool: HostedTool, session?: PastSession): Promise<{ levels: ToolLevel[]; version: string }> {
+  return probe(command, folder, tool, async (running) => {
+    const { levels } = await running.open([], session?.id, session !== undefined);
+    // Only one made for asking; never the one to go on with.
+    if (!session) await running.discard();
+    return { levels, version: running.version };
+  });
 }
 
 /** How much it may do without asking, as its person says; undefined: not started after all. */

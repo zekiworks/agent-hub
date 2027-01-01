@@ -648,6 +648,30 @@ test("open in a terminal it is not Agent Hub's: messages wait, also over a resta
   await until("its row free", async () => (await agentOf())?.status?.hold === undefined);
 });
 
+test("a conversation taken over from a terminal is that one or none, also after a restart, until the tool has opened it once (Codex #51016)", async () => {
+  const sessions = `${host.log("other")}.sessions`;
+  const start = () => ask(host.paths, { op: "start", agent: { name: "other", person: "umit", tool: "kimi", command: host.command("other"), folder: path.join(host.dir, "folder-shop"), path: process.env.PATH!, level: "plan", session: "theirs" } });
+  const made = () => host.logged("other").filter((line) => line.startsWith("new ")).length;
+  // Gone between the command's look and the host's start.
+  await start();
+  expect((await host.phase("other", "paused")).paused).toContain("it knows no conversation theirs here");
+  await host.stop();
+  await host.start();
+  await host.phase("other", "paused");
+  await ask(host.paths, { op: "resume", name: "other" });
+  expect(await host.phase("other", "paused")).toMatchObject({ session: "theirs" });
+  expect(made()).toBe(0);
+  // There again, it is opened; lost later, it is an agent like any other: it goes on in a new one.
+  writeFileSync(sessions, JSON.stringify(["theirs"]));
+  await ask(host.paths, { op: "resume", name: "other" });
+  expect((await host.phase("other", "idle")).session).toBe("theirs");
+  await host.stop();
+  writeFileSync(sessions, "[]");
+  await host.start();
+  expect((await host.phase("other", "idle")).session).not.toBe("theirs");
+  expect(made()).toBe(1);
+});
+
 test("a number used again is not the process that had it", () => {
   const mine = holderOf(process.pid);
   expect([isAlive(mine), isAlive({ ...mine, began: "1" }), isAlive(holderOf(2 ** 22 + 1))]).toEqual([true, false, false]);

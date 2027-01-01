@@ -143,6 +143,26 @@ export interface ToolSession {
   fresh: boolean;
 }
 
+export class SessionGone extends Error {}
+
+/** A conversation the tool kept, in a terminal or not. */
+export interface PastSession {
+  id: string;
+  title: string;
+  at: number;
+}
+
+/** Those of `folder` in a tool's list, newest first: `session/list`, or Kimi Code's own `kimi session list --json`. */
+export function pastSessions(list: unknown, folder: string): PastSession[] {
+  return (Array.isArray(list) ? list : [])
+    .flatMap((s): PastSession[] => {
+      const id = isObject(s) ? (text(s.sessionId) ?? text(s.id)) : undefined;
+      if (!id || (text(s.cwd) ?? text(s.workDir) ?? folder) !== folder) return [];
+      return [{ id, title: text(s.title) ?? "", at: new Date((s.updatedAt ?? 0) as string | number).getTime() || 0 }];
+    })
+    .sort((a, b) => b.at - a.at);
+}
+
 /** One running tool. `start()` first; after `exit` nothing of it is used again. */
 export class AcpTool {
   private readonly child: Subprocess<"pipe", "pipe", "pipe">;
@@ -201,8 +221,8 @@ export class AcpTool {
     }
   }
 
-  /** A new session, or `resume` taken up again where the tool can. */
-  async open(servers: McpServer[], resume?: string): Promise<ToolSession> {
+  /** A new session, or `resume` taken up again where the tool can. `only`: that one or none (SessionGone), never a new one. */
+  async open(servers: McpServer[], resume?: string, only = false): Promise<ToolSession> {
     const params = { cwd: this.cwd, mcpServers: servers };
     const sessions = isObject(this.capabilities.sessionCapabilities) ? this.capabilities.sessionCapabilities : {};
     if (resume !== undefined && (sessions.resume || this.capabilities.loadSession === true)) {
@@ -214,17 +234,26 @@ export class AcpTool {
       } catch (error) {
         // Gone (deleted, another account): a new one. Anything else is no reason to forget the old one (Codex #50880).
         if (!(error instanceof AcpError) || !saysGone(error, resume)) throw error;
+        if (only) throw new SessionGone(`it knows no conversation ${resume} here`);
         this.session = undefined;
       } finally {
         this.replaying = false;
         this.calls.clear();
       }
     }
+    if (only) throw new SessionGone("it can't go on with an old conversation");
     const result = await this.request("session/new", params);
     const id = text(result.sessionId);
     if (!id) throw new AcpError("it started no session");
     this.session = id;
     return { id, levels: [], ...levelsOf(result), fresh: resume !== undefined };
+  }
+
+  /** The conversations the tool knows of in its folder, newest first. */
+  async sessions(): Promise<PastSession[]> {
+    const sessions = isObject(this.capabilities.sessionCapabilities) ? this.capabilities.sessionCapabilities : {};
+    if (!sessions.list) return [];
+    return pastSessions((await this.request("session/list", { cwd: this.cwd })).sessions, this.cwd);
   }
 
   async setLevel(level: string): Promise<void> {

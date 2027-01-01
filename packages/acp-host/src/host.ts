@@ -44,7 +44,10 @@ export type HostRequest =
   /** After an update: the host starts anew, on the new code, as soon as no agent is at work. */
   | { op: "renew" };
 
-type NewAgent = Pick<HostedAgent, "name" | "person" | "tool" | "command" | "folder" | "path" | "level">;
+type NewAgent = Pick<HostedAgent, "name" | "person" | "tool" | "command" | "folder" | "path" | "level"> & {
+  /** A conversation the tool has already, which it goes on with. */
+  session?: string;
+};
 
 export interface HostState {
   pid: number;
@@ -54,7 +57,7 @@ export interface HostState {
   open?: Opened;
   /** What the website may start here. */
   offers: Array<Pick<Offer, "person" | "tool" | "folder" | "levels">>;
-  agents: Array<{ name: string; phase: string; paused?: string; tool: string; folder: string; person: string; level: string | null }>;
+  agents: Array<{ name: string; phase: string; paused?: string; tool: string; folder: string; person: string; level: string | null; session: string | null }>;
 }
 
 /** Shorter than the website waits (packages/server/src/hosted-computers.ts). */
@@ -224,10 +227,12 @@ export class Host {
 
   private add(wanted: NewAgent): Hosted {
     this.allowedBy(wanted.person);
+    const has = wanted.session && this.store.agents().find((agent) => agent.session === wanted.session);
+    if (has) throw new Error(`@${has.name} has this conversation already`);
     const taken = new Set(this.store.agents().map((agent) => agent.name));
     let name = wanted.name;
     for (let n = 2; taken.has(name); n++) name = `${wanted.name}-${n}`;
-    const agent: HostedAgent = { ...wanted, name, id: randomUUID(), session: null, paused: null, refused: false, holder: null, server: `agent-hub-${randomUUID().slice(0, 8)}` };
+    const agent: HostedAgent = { ...wanted, name, id: randomUUID(), session: wanted.session ?? null, taken: wanted.session === undefined ? null : "asked", paused: null, refused: false, holder: null, server: `agent-hub-${randomUUID().slice(0, 8)}` };
     this.store.addAgent(agent);
     return this.run(agent);
   }
@@ -292,7 +297,7 @@ export class Host {
       url: this.store.setting("url"),
       people: this.store.settingsLike("key.").map((name) => name.slice(4)),
       offers: this.store.offers().map(({ person, tool, folder, levels }) => ({ person, tool, folder, levels })),
-      agents: [...this.agents.values()].map((hosted) => ({ ...hosted.state, tool: hosted.agent.tool, folder: hosted.agent.folder, person: hosted.agent.person, level: hosted.agent.level })),
+      agents: [...this.agents.values()].map((hosted) => ({ ...hosted.state, tool: hosted.agent.tool, folder: hosted.agent.folder, person: hosted.agent.person, level: hosted.agent.level, session: hosted.agent.session })),
     };
   }
 }

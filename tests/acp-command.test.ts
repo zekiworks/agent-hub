@@ -25,7 +25,7 @@ beforeAll(() => {
   mkdirSync(shop);
   mkdirSync(path.join(home, "bin"));
   const kimi = path.join(home, "bin", "kimi");
-  writeFileSync(kimi, `#!/bin/sh\n[ "$1" = --session ] && { echo "window of $2 in $(pwd) hosted=$AGENT_HUB_HOSTED"; [ -e "${path.join(home, "deaf")}" ] && { trap "" HUP; while :; do sleep 0.1; done; }; read line; echo "typed $line"; exit 3; }\nexec "${process.execPath}" "${path.join(import.meta.dir, "support/fake-acp.ts")}" "${path.join(home, "kimi.log")}"\n`);
+  writeFileSync(kimi, `#!/bin/sh\n[ "$1" = session ] && exec cat "${path.join(home, "past.json")}"\n[ "$1" = --session ] && { echo "window of $2 in $(pwd) hosted=$AGENT_HUB_HOSTED"; [ -e "${path.join(home, "deaf")}" ] && { trap "" HUP; while :; do sleep 0.1; done; }; read line; echo "typed $line"; exit 3; }\nexec "${process.execPath}" "${path.join(import.meta.dir, "support/fake-acp.ts")}" "${path.join(home, "kimi.log")}"\n`);
   chmodSync(kimi, 0o755);
 });
 
@@ -213,6 +213,46 @@ test("allow: a tool that offers only what asks nobody, or does not say what it o
   rmSync(path.join(home, "kimi.log.levels"));
   expect((await ask(paths(), { op: "state" })).offers).toEqual([]);
 }, 20_000);
+
+test("--continue, --session: an agent goes on with a conversation from a terminal, which only one agent has (Can #51000)", async () => {
+  const log = path.join(home, "kimi.log");
+  const lines = (word: string) => readFileSync(log, "utf8").split("\n").filter((line) => line.startsWith(word));
+  const mine = (await ask(paths(), { op: "state" })).agents.find((a) => a.name === "shop-kimi")!.session!;
+  const past = [
+    { id: "elsewhere", title: "Another folder", workDir: home, updatedAt: 9000 },
+    { id: mine, title: "An agent's", workDir: shop, updatedAt: 8000 },
+    { id: "older", title: "Fix the cart", workDir: shop, updatedAt: 1000 },
+    { id: "newer", title: "Fix the checkout", workDir: shop, updatedAt: 2000 },
+  ];
+  writeFileSync(path.join(home, "past.json"), JSON.stringify(past));
+  const sessions = `${log}.sessions`;
+  writeFileSync(sessions, JSON.stringify([...(JSON.parse(readFileSync(sessions, "utf8")) as string[]), "older", "newer"]));
+  const made = lines("new ").length;
+
+  const last = run(["kimi", "--level", "plan", "--name", "goes-on", "--continue"]);
+  expect([await last.code, last.out()]).toEqual([0, expect.stringContaining("@goes-on is on Agent Hub.")]);
+  expect(last.out()).toContain("It goes on with “Fix the checkout”");
+  expect(last.out()).toContain("close it there first");
+  expect(lines("resume newer").length).toBeGreaterThan(0);
+  const named = run(["kimi", "--level", "plan", "--name", "and-on", "--session", "older"]);
+  expect(await named.code).toBe(0);
+  // Neither made a new conversation, nor lost the old one.
+  expect([lines("new ").length, (await ask(paths(), { op: "state" })).agents.filter((a) => a.name.endsWith("on")).map((a) => a.session)]).toEqual([made, ["newer", "older"]]);
+
+  for (const [args, says] of [
+    [["--continue"], "has no conversation in"],
+    [["--session", mine], "@shop-kimi has this conversation already."],
+    [["--session", "nowhere"], "it knows no conversation nowhere here"],
+  ] as const) {
+    const refused = run(["kimi", "--level", "plan", ...args]);
+    expect([await refused.code, refused.out()]).toEqual([1, expect.stringContaining(says)]);
+  }
+  // Refused, it made no conversation in its place either.
+  expect(lines("new ").length).toBe(made);
+  const two = run(["kimi", "--level", "plan", "--session", "older", "--continue"]);
+  expect([await two.code, two.out()]).toEqual([1, expect.stringContaining("Name one conversation")]);
+  for (const name of ["goes-on", "and-on"]) await ask(paths(), { op: "remove", name });
+}, 60_000);
 
 test("after an update the host starts anew with its agents, once none is at work", async () => {
   const resumed = (): number => readFileSync(path.join(home, "kimi.log"), "utf8").split("\n").filter((line) => line.startsWith("resume ")).length;

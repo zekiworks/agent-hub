@@ -9,6 +9,11 @@ export interface HostedTool {
   command: string[];
   /** The arguments that open the conversation `session` in its own window, in the folder it is of. */
   open: (session: string) => string[];
+  /**
+   * Its program's arguments that list the conversations of a folder as JSON, where the protocol's own list leaves out
+   * those from a terminal.
+   */
+  past?: (folder: string) => string[];
   tried: string;
   signIn: string;
   /** For a tool without levels: what it does without asking, and where that is set. Confirmed once at the start. */
@@ -27,6 +32,7 @@ export const TOOLS: Record<string, HostedTool> = {
     name: "Kimi Code",
     command: ["kimi", "acp"],
     open: (session) => ["--session", session],
+    past: (folder) => ["session", "list", "--cwd", folder, "--json"],
     tried: "2.12.0",
     signIn: "kimi login",
     // 2.8 says that "yolo" approves everything, 2.12 that "auto" does.

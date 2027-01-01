@@ -11,7 +11,7 @@ import { McpToolServer, textResult, type McpToolResult } from "../../client/src/
 import { StatusTracker } from "../../client/src/status";
 import { BusTool, deliveryText, TOOL_NAME, toolDescription, toolInputSchema, type MessageBusToolParams } from "../../client/src/tool";
 import type { AgentStatus, HostedCardKind, HostedDetail, HostedOption, HostedOrder } from "../../protocol/src/types";
-import { AcpError, AcpTool, AUTH_REQUIRED, type McpServer, type ToolCall, type ToolLevel, type ToolQuestion } from "./acp";
+import { AcpError, AcpTool, AUTH_REQUIRED, SessionGone, type McpServer, type ToolCall, type ToolLevel, type ToolQuestion } from "./acp";
 import { isAlive, type Holder, type Opening } from "./holder";
 import type { HostedAgent, HostStore, Turn } from "./store";
 import { TOOLS, type HostedTool } from "./tools";
@@ -242,7 +242,7 @@ export class Hosted {
       paused: `It is paused: ${agent.paused}`,
     };
     if (this.phase !== "idle") throw new Error(why[this.phase] ?? "It is not idle.");
-    if (!agent.session || !this.store.hadTurns(agent.id)) throw new Error("It has no conversation yet: write to it first.");
+    if (!agent.session || !(agent.taken || this.store.hadTurns(agent.id))) throw new Error("It has no conversation yet: write to it first.");
     // Written down first: a host that starts anew in between leaves it alone.
     const id = randomUUID();
     this.setHolder({ ...holder, id });
@@ -330,9 +330,14 @@ export class Hosted {
       });
       tool = this.tool = running;
       await tool.start();
-      const session = await tool.open([this.options.mcp(agent)], agent.session ?? undefined);
+      const session = await tool.open([this.options.mcp(agent)], agent.session ?? undefined, agent.taken === "asked");
+      if (agent.taken === "asked") {
+        agent.taken = "opened";
+        store.setOpened(agent.id);
+      }
       if (agent.session !== session.id) {
         agent.session = session.id;
+        if (session.fresh) agent.taken = null;
         store.setSession(agent.id, session.id, session.fresh);
       }
       this.levels = session.levels;
@@ -363,6 +368,7 @@ export class Hosted {
       if ((this.phase as Phase) === "closed") return;
       const why = error as Error;
       if (why instanceof LevelError) return this.pause(why.message);
+      if (why instanceof SessionGone) return this.pause(`${this.kind.name} could not go on with the conversation: ${why.message}. Nothing of it was changed. Remove this agent: agent-hub acp remove @${this.state.name}`);
       if (why instanceof AcpError && why.code === AUTH_REQUIRED) return this.pause(`${this.kind.name} isn't signed in on this computer. Run \`${this.kind.signIn}\` there, then start the agent again.`);
       this.crashed(why.message);
     }

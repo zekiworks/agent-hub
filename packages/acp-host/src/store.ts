@@ -28,6 +28,11 @@ export interface HostedAgent {
   refused: boolean;
   /** What has its conversation open in a terminal (`agent-hub acp open`): until that ends, it is not Agent Hub's. */
   holder: Opening | null;
+  /**
+   * Its conversation was begun elsewhere, in a terminal: there is something in it before its first turn here. "asked":
+   * the tool has not opened it here yet. Until it has, it is that one or none (Codex #51016).
+   */
+  taken: "asked" | "opened" | null;
 }
 
 export interface Turn {
@@ -93,12 +98,13 @@ CREATE TABLE IF NOT EXISTS reports (
 );`;
 
 /** Columns of agents that came later: a computer that ran agents before gets them, too (Codex #50968). */
-const ADDED = { refused: "INTEGER NOT NULL DEFAULT 0", holder: "TEXT" };
+const ADDED = { refused: "INTEGER NOT NULL DEFAULT 0", holder: "TEXT", taken: "TEXT" };
 
-interface AgentRow extends Omit<HostedAgent, "command" | "refused" | "holder"> {
+interface AgentRow extends Omit<HostedAgent, "command" | "refused" | "holder" | "taken"> {
   command: string;
   refused: number;
   holder: string | null;
+  taken: HostedAgent["taken"];
 }
 
 export class HostStore {
@@ -135,15 +141,15 @@ export class HostStore {
 
   agents(): HostedAgent[] {
     return this.db
-      .query<AgentRow, []>("SELECT id, name, person, tool, command, folder, path, level, session, server, paused, refused, holder FROM agents ORDER BY created_at")
+      .query<AgentRow, []>("SELECT id, name, person, tool, command, folder, path, level, session, server, paused, refused, holder, taken FROM agents ORDER BY created_at")
       .all()
       .map((row) => ({ ...row, command: JSON.parse(row.command) as string[], refused: row.refused === 1, holder: row.holder === null ? null : (JSON.parse(row.holder) as Opening) }));
   }
 
   addAgent(a: HostedAgent): void {
     this.db
-      .query("INSERT INTO agents (id, name, person, tool, command, folder, path, level, session, server, paused, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)")
-      .run(a.id, a.name, a.person, a.tool, JSON.stringify(a.command), a.folder, a.path, a.level, a.session, a.server, a.paused, Date.now());
+      .query("INSERT INTO agents (id, name, person, tool, command, folder, path, level, session, server, paused, created_at, taken) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)")
+      .run(a.id, a.name, a.person, a.tool, JSON.stringify(a.command), a.folder, a.path, a.level, a.session, a.server, a.paused, Date.now(), a.taken);
   }
 
   offers(): Offer[] {
@@ -174,7 +180,7 @@ export class HostStore {
    */
   setSession(agent: string, session: string, fresh: boolean): void {
     this.db.transaction(() => {
-      this.db.query("UPDATE agents SET session = ?2 WHERE id = ?1").run(agent, session);
+      this.db.query("UPDATE agents SET session = ?2, taken = CASE WHEN ?3 THEN NULL ELSE taken END WHERE id = ?1").run(agent, session, fresh);
       const open = fresh ? this.openTurn(agent) : undefined;
       if (!open || open.refused || open.lost) return;
       this.db.query("UPDATE turns SET lost = 1 WHERE id = ?1").run(open.id);
@@ -184,6 +190,10 @@ export class HostStore {
 
   setPaused(agent: string, why: string | null): void {
     this.db.query("UPDATE agents SET paused = ?2 WHERE id = ?1").run(agent, why);
+  }
+
+  setOpened(agent: string): void {
+    this.db.query("UPDATE agents SET taken = 'opened' WHERE id = ?1").run(agent);
   }
 
   setRefused(agent: string, refused: boolean): void {
