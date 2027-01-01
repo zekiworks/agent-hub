@@ -62,6 +62,11 @@ export class StatusTracker {
     this.changed();
   }
 
+  /** Reports again: what the harness adds to the status (`hold`) changed. */
+  refresh(): void {
+    this.changed();
+  }
+
   /** Coalesces bursts (a batch of tool calls) into one report a moment later. */
   private changed(): void {
     if (!this.conn || this.timer) return;

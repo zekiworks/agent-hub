@@ -66,7 +66,7 @@ export function startHub(options: { humans?: string[] } & Record<string, unknown
   };
   return {
     url: hub.url,
-    dataDir,
+    dataDir: base.dataDir as string,
     session,
     as(human): Record<string, string> {
       const s = session(human);

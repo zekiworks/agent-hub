@@ -123,6 +123,9 @@ async function update(args: string[], source: ReleaseSource): Promise<number> {
   if (code !== 0) {
     console.error(`\nThe update is not done; the reason is above. To go on: agent-hub update\nIf that command does not start:\n  curl -fsSL ${source.raw}/${tag}/install.sh | sh -s -- --update`);
   }
+  // Agents that run in Agent Hub itself go on with the new code, when none of them is at work.
+  // Loaded only now: this command also repairs a checkout whose other files are missing.
+  else await import("../../acp-host/src/host").then(({ ask, hostPaths }) => ask(hostPaths(), { op: "renew" })).catch(() => undefined);
   return code;
 }
 

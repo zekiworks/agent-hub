@@ -52,6 +52,7 @@ import { NeedsJudge } from "./needs";
 import { Presence, type PresenceTimes } from "./presence";
 import { Summary } from "./summary";
 import { StandIn } from "./standin";
+import { HostedAgents } from "./hosted";
 import { Permissions } from "./permissions";
 import { Review } from "./review";
 import { PublishedFiles, type PublishedOptions } from "./published";
@@ -174,6 +175,10 @@ export interface BusServerOptions {
   signUp?: boolean;
   /** Tests only: how often administrators' devices may be notified of people who ask to join (default 10 minutes). */
   signUpPushMs?: number;
+  /** Tests only: when a hosted agent's question nobody decided is brought up once more (default an hour). */
+  hostedRemindMs?: number;
+  /** Tests only: how long the website waits for a computer to start an agent. */
+  hostedStartMs?: number;
   /** Looks for newer releases and tells the administrators (update-check.ts; Can #39267); `agent-hub serve` gives it. */
   updates?: UpdateCheckOptions;
   /** This bus's name and pictures on the website (`--brand-name "Team Hub" --brand-logo FILE --brand-icon FILE`). */
@@ -324,6 +329,9 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const permissions = extensions ? new Permissions(ctx) : undefined;
   ctx.permissions = permissions;
   permissions?.start();
+  const hosted = new HostedAgents(ctx, (person, payload) => push.alert(person, payload), options.hostedRemindMs, options.hostedStartMs);
+  ctx.hub.hostedInfo = (agent) => hosted.infoOf(agent);
+  hosted.start();
   // A kind's first instructions for agents come from the extension that owns it (a bug's; Can #31593).
   ctx.hub.instructionDefaults = (kind) => extensions?.instructions(kind);
   // Its manifest, and the tasks replayed into it (idempotent): tried again until that went through once, with longer
@@ -388,6 +396,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     needs?.onMessage(message, conversation);
     standIn?.onMessage(message, conversation);
     review?.onMessage(message, conversation);
+    hosted.onMessage(message);
     if (message.fromKind === "agent" && message.threadId !== undefined) roomCalls?.answered(message.from, db.getParticipant(message.from)?.settings.displayName ?? message.from, message.threadId, message.text);
   };
   needs?.start();
@@ -530,6 +539,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     // secret, not signed in.
     const extensionCall = (await scheduleExt?.handleCall(req, url)) ?? (await signedExtensions.handleNotice(req, url));
     if (extensionCall) return extensionCall;
+    // A computer that may be new to this Hub asks to run agents for somebody (hosted.ts): nobody let it in yet.
+    if (method === "POST" && (pathname === "/api/hosted/keys" || pathname === "/api/hosted/keys/state")) return jsonNoStore(await hosted.handle(req, pathname));
     // File links on the website carry a key instead of the session header (an <img> cannot send one).
     const fileMatch = /^\/api\/files\/([^/]+)$/.exec(pathname);
     const key = method === "GET" ? url.searchParams.get("k") : null;
@@ -747,6 +758,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       }
       return json({ results } satisfies BulkBugsResponse);
     }
+    if (pathname === "/api/hosted" || pathname.startsWith("/api/hosted/")) return jsonNoStore(await hosted.handle(req, pathname));
     // A tool's "may I run this?" (permissions.ts): its hook asks and waits; the person asked sees what it asks.
     if (pathname === "/api/permissions" || pathname.startsWith("/api/permissions/")) {
       const permissions = ctx.permissions;
@@ -1125,6 +1137,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       updates?.stop();
       signUps.stop();
       permissions?.stop();
+      hosted.stop();
       if (extensionStart) clearTimeout(extensionStart);
       clearInterval(archiveTimer);
       clearInterval(bugNudgeTimer);

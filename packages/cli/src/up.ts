@@ -59,7 +59,8 @@ export function planUp(
     .sort((a, b) => a.id.localeCompare(b.id));
   for (const agent of mine) {
     const command = agent.harness ? RESUME[agent.harness] : undefined;
-    if (!agent.path) plan.skipped.push({ id: agent.id, why: "no folder" });
+    if (agent.hosted) plan.skipped.push({ id: agent.id, why: agent.online ? "running now" : "runs in Agent Hub, which brings it back by itself (agent-hub acp list)" });
+    else if (!agent.path) plan.skipped.push({ id: agent.id, why: "no folder" });
     else if (!command) plan.skipped.push({ id: agent.id, why: `${agent.harness ?? "unknown"} harness: start it yourself` });
     else if (agent.quitAt !== undefined) plan.skipped.push({ id: agent.id, why: `closed on purpose ${ago(opts.now, agent.quitAt)}` });
     else if (agent.online) plan.skipped.push({ id: agent.id, why: "running now" });

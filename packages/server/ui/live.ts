@@ -2,6 +2,7 @@
 // streamed only while the Live tab is visible and the browser tab is in front (Can, 15 Nov: moved out of the header).
 import type { ActivityEvent, AgentSession, ViewerServerFrame } from "@agent-bus/protocol";
 import { elapsed, relativeTime, shortPath, toolName } from "./format";
+import { holdText, mayStop, stopButton } from "./hosted";
 import { h } from "./html";
 import { renderMarkdown } from "./markdown";
 import { paneView, registerExtension } from "./pane";
@@ -125,6 +126,8 @@ export function renderLive(): void {
     ]);
   } else {
     rows.push(["State", h("span", `agent-state agent-${status.state}-text`, `${status.state} for ${elapsed(status.since)}`)]);
+    const hold = holdText(agent);
+    if (hold) rows.push(["Holds", hold]);
     if (status.state === "busy" && status.tool) {
       rows.push(["Running", `${status.tool}${status.toolSince ? ` for ${elapsed(status.toolSince)}` : ""}`]);
     }
@@ -140,6 +143,7 @@ export function renderLive(): void {
   }
   const where = [agent.path ? shortPath(agent.path) : "", agent.host ?? "", agent.harness ? toolName(agent.harness) : ""].filter(Boolean).join(" · ");
   if (where) rows.push(["Where", where]);
+  if (agent.hosted) rows.push(["Runs", `in Agent Hub, started by @${agent.hosted.person} with ${agent.hosted.tool}${agent.hosted.level ? `, level ${agent.hosted.level}` : ""}`]);
   if (agent.sessions && agent.sessions.length > 1) rows.push(["Sessions", sessionChips(agent.id, agent.sessions)]);
   const list = h("dl", "agent-panel-list");
   for (const [label, value] of rows) {
@@ -147,7 +151,12 @@ export function renderLive(): void {
     dd.append(value);
     list.append(h("dt", "", label), dd);
   }
-  info.replaceChildren(list);
+  const stop = h("div", "hosted-buttons");
+  if (agent.online && status?.state === "busy" && status.hold !== "stopping" && mayStop(agent)) {
+    const note = h("span", "inbox-note");
+    stop.append(stopButton(agent.id, note), note);
+  }
+  info.replaceChildren(list, ...(stop.childElementCount > 0 ? [stop] : []));
   syncWatch();
   renderLiveOutput();
 }

@@ -41,6 +41,7 @@ async function serve(...extra: string[]) {
   const url = /Agent Hub listening on (\S+)/.exec(out)?.[1];
   if (!url) throw new Error(`no Hub: ${out}${await new Response(proc.stderr).text()}`);
   const db = new Database(path.join(dataDir, "message-bus.sqlite"), { strict: true });
+  db.exec("PRAGMA busy_timeout = 5000;"); // The running Hub writes, too.
   const session = new HumanAuth(db, { rpId: "localhost", origins: () => [], humans: ["carol"] }).signIn("carol", "test");
   db.close();
   const tasks = () => fetch(`${url}/api/tasks`, { headers: { Authorization: `Bearer ${session}` } });

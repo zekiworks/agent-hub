@@ -63,6 +63,9 @@ const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir
        agent-hub uninstall HARNESS [--dir DIR]
        agent-hub doctor [--url http://HUB:7800]
        agent-hub up [--url http://HUB:7800] [--session 0] [--dry-run]
+       agent-hub acp TOOL [--level LEVEL] [--name NAME] [--for PERSON] [--yes] [--url http://HUB:7800]
+       agent-hub acp list | open @AGENT | stop @AGENT | start @AGENT | remove @AGENT
+       agent-hub acp allow TOOL [--level LEVEL,LEVEL] [--for PERSON] [--yes] | disallow TOOL
        agent-hub hooks install|uninstall [--dir REPO] [--remote NAME] [--url http://HUB:7800]
        agent-hub bug-commit [--url http://HUB:7800]
        agent-hub permission --tool codex|qwen --to PERSON --url https://HUB [--wait SECONDS]   (a PermissionRequest hook)
@@ -105,6 +108,11 @@ up: after a reboot, asks the Hub which agents of this machine were running (omp,
   session the person quit (omp, pi) is out; one lost to a reboot, a crash or the network stays in. Agents running now
   or with a window in their folder are left alone, so running it again adds only what is missing. --dry-run lists what
   it would do.
+
+acp: runs TOOL (kimi) in this folder as an agent of Agent Hub itself, not of this terminal: close it and the agent stays,
+  also after a restart. --level is how much it may do without asking, a level of the tool's own; asked when left out.
+  What it asks goes to the person who started it, on the website. The first time, that person confirms a code there.
+  A service of your account, agent-hub-acp, runs all such agents; each has its own process, conversation and name.
 
 update: puts the newest release of Agent Hub on this computer, for a Hub the installer set up. It shows what is new and
   asks once (--yes: not at all), then runs that release's installer: the data is backed up, the Hub restarted and
@@ -645,6 +653,16 @@ export async function runCli(argv: string[]): Promise<number> {
   if (command === "install" || command === "uninstall" || command === "doctor") {
     try {
       return await runInstall(command, rest);
+    } catch (error) {
+      console.error(`agent-hub ${command}: ${error instanceof Error ? error.message : String(error)}`);
+      return 1;
+    }
+  }
+  if (command === "acp" || command === "acp-host") {
+    try {
+      if (command === "acp") return await (await import("./acp")).runAcp(rest);
+      await (await import("../../acp-host/src/host")).main();
+      return 0;
     } catch (error) {
       console.error(`agent-hub ${command}: ${error instanceof Error ? error.message : String(error)}`);
       return 1;
