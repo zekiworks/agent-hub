@@ -593,3 +593,24 @@ browserTest("more that wait than it lists hide nothing she decided, and a read t
     await context.close();
   }
 }, 30_000);
+
+browserTest("before anything could be read, the dialog says that and not that there was no time away, and fills in by itself (Codex #51076)", async () => {
+  const { page, context, errors } = await comeBack({ human: "lia" });
+  try {
+    await page.locator("#summary-card").waitFor();
+    let down = true;
+    await page.route("**/api/summary", (route) => (down ? route.fulfill({ status: 503, json: { error: "busy" } }) : route.continue()));
+    await page.reload();
+    await page.getByRole("button", { name: /^Tools/ }).click();
+    await page.locator("#summary-btn").click();
+    const dialog = page.locator("#summary-dialog");
+    await dialog.getByText(/^Could not be read: .*Trying again…$/).waitFor({ timeout: 5000 });
+    expect(await dialog.getByText("No time away yet").count()).toBe(0);
+    down = false;
+    await dialog.locator(".summary-section").first().waitFor({ timeout: 10_000 });
+    expect(await dialog.getByText("Could not be read").count()).toBe(0);
+    expect(errors.filter((error) => !error.includes("503"))).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 30_000);

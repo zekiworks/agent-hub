@@ -340,8 +340,13 @@ function dismissCard(away: NonNullable<SummaryResponse["away"]>): void {
 function renderDialog(): void {
   const away = summary?.away;
   dialogTitle.textContent = HEADING;
+  if (!summary) {
+    // Nothing read yet: whether there was a time away is not known (Codex #51076).
+    dialogBody.replaceChildren(...(readError ? readNote() : [h("p", "dialog-hint", "Loading…")]));
+    return;
+  }
   if (!away) {
-    dialogBody.replaceChildren(h("p", "dialog-hint", "No time away yet. After 6 hours or more without Agent Hub open, what happened meanwhile shows here."));
+    dialogBody.replaceChildren(...readNote(), h("p", "dialog-hint", "No time away yet. After 6 hours or more without Agent Hub open, what happened meanwhile shows here."));
     return;
   }
   const when = h("p", "dialog-hint", `${dateTime(away.from)} – ${dateTime(away.to)}`);
@@ -357,7 +362,7 @@ function openDialog(): void {
 /** That what shows may be out of date, until a read goes through again. */
 function readNote(): HTMLElement[] {
   if (!readError) return [];
-  const note = h("div", "summary-error", `This may be out of date: ${readError}. Trying again…`);
+  const note = h("div", "summary-error", `${summary ? "This may be out of date" : "Could not be read"}: ${readError}. Trying again…`);
   note.setAttribute("role", "status");
   return [note];
 }
