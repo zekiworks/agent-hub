@@ -82,6 +82,8 @@ export interface BusConnectionOptions {
   /** To an agent that runs in Agent Hub (packages/acp-host): stop your turn, or what its person chose on a card. */
   onHosted?: (order: HostedOrder) => void;
   onLog?: (line: string) => void;
+  /** The Hub refused this agent for good (its name or its machine's token): it does not try again. */
+  onRefused?: (why: string) => void;
   /** This machine's token waits for a person's OK; `code` is what they approve (also logged). */
   onPending?: (code: string) => void;
   /** The agent token; default this account's (`agentToken()`). */
@@ -162,7 +164,9 @@ export class BusConnection {
       // the error frame said why.
       if (event.code === 4401 || event.code === 4403) {
         this.closed = true;
-        this.log(event.code === 4401 ? "not on the Hub: this agent id belongs to another agent token" : "not on the Hub: this machine's agent token was refused");
+        const why = event.code === 4401 ? "this agent id belongs to another agent token" : "this machine's agent token was refused";
+        this.log(`not on the Hub: ${why}`);
+        this.options.onRefused?.(why);
         return;
       }
       this.scheduleReconnect();
@@ -178,6 +182,12 @@ export class BusConnection {
     this.reconnectTimer = undefined;
     this.socket?.close();
     this.socket = null;
+  }
+
+  /** Tries again after the Hub refused it for good (`onRefused`): what was wrong may be put right since. */
+  retry(): void {
+    this.closed = false;
+    this.connect();
   }
 
   /**

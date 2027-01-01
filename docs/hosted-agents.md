@@ -10,6 +10,8 @@ run coding agents:
 | Tool | Start it with | Tried with |
 |---|---|---|
 | Kimi Code | `agent-hub acp kimi` | Kimi Code 2.8.1 |
+| Qwen Code | `agent-hub acp qwen` | Qwen Code 0.28.4 |
+| OpenCode | `agent-hub acp opencode` | OpenCode 2.3.0 |
 
 Everything else keeps running as it does: Claude Code or Codex in a terminal joins by itself, as before.
 
@@ -22,12 +24,15 @@ agent-hub acp kimi
 ```
 
 It asks how much the agent may do without asking you. These are the tool's own levels (for Kimi: `default`, `plan`,
-`auto`, `yolo`). The first time, it also prints an address: open it signed in, compare the code, and allow this computer
-to run agents for you. That's all: the agent is on the Hub as `@folder-kimi`, and the terminal can be closed.
+`auto`, `yolo`). OpenCode has none: what it asks is in its own settings (`permission` in `opencode.json`), and without
+them it asks nothing, which the command says before it starts.
+
+The first time, it also prints an address: open it signed in, compare the code, and allow this computer to run agents for
+you. That's all: the agent is on the Hub as `@folder-kimi`, and the terminal can be closed.
 
 | Option | |
 |---|---|
-| `--level LEVEL` | the level, without the question. One that asks nobody (`yolo`) also needs `--yes` |
+| `--level LEVEL` | the level, without the question. One that may ask nobody (`auto` and `yolo` of Kimi Code, `yolo` of Qwen Code) also needs `--yes` |
 | `--name NAME` | another name than folder and tool |
 | `--for PERSON` | for whom it works, when several people use this computer's account |
 | `--url URL` | the Hub, when it isn't the one on this computer |
@@ -42,6 +47,9 @@ agent-hub acp remove @shop-kimi # off the Hub; its conversation stays with the t
 Run the command again for another agent: in another folder, or a second one in the same folder, which then has a name of
 its own. Two agents in one folder can overwrite each other's changes, and the command says so. How many run at once is
 up to the computer's memory and the limits of your account with the tool's maker.
+
+Qwen Code and OpenCode also have an adapter for the terminal. Both ways work side by side: an agent that Agent Hub runs
+leaves the adapter out (update it with `agent-hub install qwen` or `agent-hub install opencode` if it is older than this).
 
 ## Use it
 

@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync, rmSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
+import { agentToken } from "../../client/src/connection";
 import { hubHome } from "../../protocol/src/home";
 import { Hosted, type HostedOptions } from "./hosted";
 import { HostStore, type HostedAgent } from "./store";
@@ -24,6 +25,8 @@ export function hostPaths(home = hubHome()): HostPaths {
 /** What the command asks the host for. */
 export type HostRequest =
   | { op: "state" }
+  /** The state, with only the people whose yes to this computer the Hub still knows; the others are forgotten. */
+  | { op: "people" }
   | { op: "pair"; url: string; person: string; key: string }
   | { op: "start"; agent: Pick<HostedAgent, "name" | "person" | "tool" | "command" | "folder" | "path" | "level"> }
   | { op: "stop" | "resume" | "remove"; name: string }
@@ -141,6 +144,9 @@ export class Host {
     switch (request.op) {
       case "state":
         break;
+      case "people":
+        await this.recheckPeople();
+        break;
       case "pair": {
         const url = this.store.setting("url");
         if (url && url !== request.url && this.agents.size > 0) throw new Error(`the agents here are on ${url}; remove them first (agent-hub acp remove)`);
@@ -153,7 +159,7 @@ export class Host {
         let name = request.agent.name;
         for (let n = 2; taken.has(name); n++) name = `${request.agent.name}-${n}`;
         if (!this.store.setting(`key.${request.agent.person}`)) throw new Error(`@${request.agent.person} has not allowed this computer to run agents for them`);
-        const agent: HostedAgent = { ...request.agent, name, id: randomUUID(), session: null, paused: null, server: `agent-hub-${randomUUID().slice(0, 8)}` };
+        const agent: HostedAgent = { ...request.agent, name, id: randomUUID(), session: null, paused: null, refused: false, server: `agent-hub-${randomUUID().slice(0, 8)}` };
         this.store.addAgent(agent);
         this.run(agent);
         break;
@@ -178,6 +184,21 @@ export class Host {
         throw new Error(`unknown request ${JSON.stringify((request as { op?: unknown }).op)}: the host may be older than this command; restart it`);
     }
     return this.state();
+  }
+
+  private async recheckPeople(): Promise<void> {
+    const url = this.store.setting("url");
+    for (const name of this.store.settingsLike("key.")) {
+      const res = await fetch(`${url}/api/hosted/keys/state`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Agent-Token": this.options.token ?? agentToken() },
+        body: JSON.stringify({ key: this.store.setting(name) }),
+      }).catch(() => {
+        throw new Error(`Agent Hub can't be reached at ${url}`);
+      });
+      const answer = (await res.json().catch(() => ({}))) as { state?: string };
+      if (res.ok && answer.state !== "approved") this.store.forgetSetting(name);
+    }
   }
 
   private readonly renewal = Promise.withResolvers<void>();

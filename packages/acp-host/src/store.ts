@@ -22,6 +22,8 @@ export interface HostedAgent {
   server: string;
   /** Why it runs nothing, until it is started again. */
   paused: string | null;
+  /** The Hub refused it: it runs nothing more before the Hub took it again. */
+  refused: boolean;
 }
 
 export interface Turn {
@@ -71,8 +73,12 @@ CREATE TABLE IF NOT EXISTS reports (
   id INTEGER PRIMARY KEY AUTOINCREMENT, agent TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, route TEXT NOT NULL, body TEXT NOT NULL
 );`;
 
-interface AgentRow extends Omit<HostedAgent, "command"> {
+/** Columns of agents that came later: a computer that ran agents before gets them, too (Codex #50968). */
+const ADDED = { refused: "INTEGER NOT NULL DEFAULT 0" };
+
+interface AgentRow extends Omit<HostedAgent, "command" | "refused"> {
   command: string;
+  refused: number;
 }
 
 export class HostStore {
@@ -83,6 +89,8 @@ export class HostStore {
     // FULL: a turn written down is on the disk before the tool gets it, also when the power goes.
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA);
+    const has = new Set(this.db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('agents')").all().map((column) => column.name));
+    for (const [name, type] of Object.entries(ADDED)) if (!has.has(name)) this.db.exec(`ALTER TABLE agents ADD COLUMN ${name} ${type}`);
   }
 
   close(): void {
@@ -97,15 +105,19 @@ export class HostStore {
     this.db.query("INSERT INTO settings (name, value) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET value = excluded.value").run(name, value);
   }
 
+  forgetSetting(name: string): void {
+    this.db.query("DELETE FROM settings WHERE name = ?1").run(name);
+  }
+
   settingsLike(prefix: string): string[] {
     return this.db.query<{ name: string }, []>("SELECT name FROM settings ORDER BY name").all().flatMap((row) => (row.name.startsWith(prefix) ? [row.name] : []));
   }
 
   agents(): HostedAgent[] {
     return this.db
-      .query<AgentRow, []>("SELECT id, name, person, tool, command, folder, path, level, session, server, paused FROM agents ORDER BY created_at")
+      .query<AgentRow, []>("SELECT id, name, person, tool, command, folder, path, level, session, server, paused, refused FROM agents ORDER BY created_at")
       .all()
-      .map((row) => ({ ...row, command: JSON.parse(row.command) as string[] }));
+      .map((row) => ({ ...row, command: JSON.parse(row.command) as string[], refused: row.refused === 1 }));
   }
 
   addAgent(a: HostedAgent): void {
@@ -135,6 +147,10 @@ export class HostStore {
 
   setPaused(agent: string, why: string | null): void {
     this.db.query("UPDATE agents SET paused = ?2 WHERE id = ?1").run(agent, why);
+  }
+
+  setRefused(agent: string, refused: boolean): void {
+    this.db.query("UPDATE agents SET refused = ?2 WHERE id = ?1").run(agent, refused ? 1 : 0);
   }
 
   /** Keeps a message that reached `agent`; one it has already (sent again after a lost answer) changes nothing. */

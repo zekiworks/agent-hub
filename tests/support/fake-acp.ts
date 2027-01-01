@@ -87,6 +87,7 @@ async function prompt(sessionId: string, text: string): Promise<string> {
     } else if (verb === "run") {
       const option = await Promise.race([asks(sessionId, id, "Bash", "execute", { command: rest }, `Running: ${rest}`), cancel]);
       if (option === "cancelled") return "cancelled";
+      if (!option && flags.includes("reject-ends")) return "cancelled";
       if (option) done(await new Response(Bun.spawn(["sh", "-c", rest], { stdout: "pipe" }).stdout).text());
     } else if (verb === "hang") {
       return cancel;

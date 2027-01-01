@@ -27,6 +27,8 @@ interface Binding {
 const plugin: Plugin = {
   id: "agent-bus",
   async setup(ctx) {
+    // Run by Agent Hub itself (agent-hub acp), which is on the Hub for it and gives it the tool: not twice.
+    if (process.env.AGENT_HUB_HOSTED) return;
     const log = (line: string): void => console.error(`[message-bus] ${line}`);
     const bindings = new Map<string, Binding>();
     const joining = new Map<string, Promise<Binding | undefined>>();

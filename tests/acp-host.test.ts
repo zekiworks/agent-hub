@@ -141,6 +141,65 @@ test("denied, it does not run", async () => {
   expect(existsSync(file)).toBe(false);
 });
 
+test("a tool that ends its turn at a no leaves the message unanswered, and that is said", async () => {
+  await host.agent("qwen", { flags: ["reject-ends"] });
+  await post(hub, `/api/conversations/${room}/members`, "umit", { from: "umit", ids: ["qwen"] });
+  const asked = await write("do: run echo no\ndo: reply never", { wake: ["qwen"], human: "can" });
+  await choose((await card("permission")).id, "reject");
+  await until("the note", async () => {
+    const { message } = await get<{ message: Message }>(`/api/messages/${asked.seq}`);
+    return Bun.deepEquals(message.ext?.[HOSTED_NOTE]?.data, { qwen: { state: "finished", person: "umit" } });
+  });
+  expect(await cards()).toEqual([]);
+});
+
+/** The host starts anew while the Hub is away: what the Hub refused is not started for that (Codex #50961). */
+async function refusedOffline(): Promise<void> {
+  const { dataDir, url } = hub;
+  await host.stop();
+  await hub.stop();
+  await host.start();
+  await phase("paused");
+  await expect(ask(host.paths, { op: "resume", name: "shop" })).rejects.toThrow("The Hub can't be reached, and it had refused this agent before");
+  await phase("paused");
+  hub = startHub({ humans: ["umit", "can"], dataDir, port: Number(new URL(url).port) });
+}
+
+test("stopped by hand, it starts again also while the Hub is away", async () => {
+  await ask(host.paths, { op: "stop", name: "shop" });
+  await host.stop();
+  const { dataDir, url } = hub;
+  await hub.stop();
+  await host.start();
+  await phase("paused");
+  await ask(host.paths, { op: "resume", name: "shop" });
+  await phase("idle");
+  hub = startHub({ humans: ["umit", "can"], dataDir, port: Number(new URL(url).port) });
+  await replyTo((await write("do: reply back")).seq, "back");
+});
+
+test("one the Hub does not let in says so here and runs nothing", async () => {
+  await host.stop();
+  const db = new Database(path.join(hub.dataDir, "message-bus.sqlite"));
+  db.query("UPDATE participants SET token_hash = 'somebody else' WHERE id = 'shop'").run();
+  db.close();
+  await host.start();
+  const why = "The Hub doesn't let it in: this agent id belongs to another agent token.";
+  expect((await phase("paused")).paused).toBe(why);
+  // Started again it is asked about first: no success while it is refused (Codex #50952).
+  await expect(ask(host.paths, { op: "resume", name: "shop" })).rejects.toThrow("The Hub still doesn't let it in");
+  expect(await phase("paused")).toMatchObject({ paused: why });
+  await refusedOffline();
+  expect(await phase("paused")).toMatchObject({ paused: why });
+  const again = new Database(path.join(hub.dataDir, "message-bus.sqlite"));
+  again.query("UPDATE participants SET token_hash = NULL WHERE id = 'shop'").run();
+  again.close();
+  await ask(host.paths, { op: "resume", name: "shop" });
+  await phase("idle");
+  const asked = await write("do: reply let in");
+  await replyTo(asked.seq, "let in");
+});
+
 test("stop ends the turn and its open question, whose yes counts for nothing any more; a deaf tool is ended", async () => {
   const file = path.join(host.dir, "made.txt");
   const asked = await write(`do: run touch ${file}`);
@@ -531,6 +590,24 @@ test("a computer nobody allowed, a code used twice and another machine account r
   hub.approveAgent(stranger);
   const res = await fetch(`${hub.url}/api/hosted/keys/state`, { method: "POST", headers: { "Content-Type": "application/json", "X-Agent-Token": stranger }, body: JSON.stringify({ key: host.key }) });
   expect(await res.json()).toEqual({ state: "expired" });
+});
+
+test("on a Hub that does not know this computer's key it does not work on with nobody to ask", async () => {
+  const db = new Database(path.join(hub.dataDir, "message-bus.sqlite"));
+  db.query("DELETE FROM hosted_keys").run();
+  db.close();
+  await host.stop();
+  await host.start();
+  const agent = await phase("paused");
+  expect(agent.paused).toContain("Nobody on this Hub has allowed this computer");
+  await expect(ask(host.paths, { op: "resume", name: "shop" })).rejects.toThrow("Nobody on this Hub has allowed this computer");
+  await refusedOffline();
+  expect((await ask(host.paths, { op: "state" })).people).toEqual(["umit"]);
+  expect((await ask(host.paths, { op: "people" })).people).toEqual([]);
+  // Allowed again, it starts.
+  await host.pair(hub, "umit");
+  await ask(host.paths, { op: "resume", name: "shop" });
+  await phase("idle");
 });
 
 test("stopped at the computer it runs nothing; removed, it leaves the Hub with all its cards", async () => {

@@ -39,9 +39,11 @@ export async function runAcp(args: string[]): Promise<number> {
   if (what === "stop" || what === "start" || what === "remove") {
     const [name, ...more] = rest;
     if (!name || more.length > 0) throw new Error(`Name the agent: agent-hub acp ${what} @agent`);
-    await ask(paths, { op: what === "start" ? "resume" : what, name }).catch((error: NodeJS.ErrnoException) => {
+    const state = await ask(paths, { op: what === "start" ? "resume" : what, name }).catch((error: NodeJS.ErrnoException) => {
       throw error.code === "ENOENT" || error.code === "ECONNREFUSED" ? new Error("nothing runs in Agent Hub on this computer") : error;
     });
+    const now = state.agents.find((a) => a.name === name.replace(/^@/, "").toLowerCase());
+    if (what === "start" && now?.paused) throw new Error(`${name} could not start. ${now.paused}`);
     say({ stop: `${name} is stopped. Messages wait for it: agent-hub acp start ${name}`, start: `${name} runs again.`, remove: `${name} is gone from Agent Hub. Its conversation is still with the tool.` }[what]);
     return 0;
   }
@@ -75,10 +77,11 @@ async function startAgent(id: string, tool: HostedTool, opts: { level?: string; 
   say(`${tool.name} ${version} in ${folder}`);
   if (version && version !== tool.tried) say(`(Agent Hub was tried with ${tool.tried} of it.)`);
 
-  const level = await chooseLevel(tool, levels, opts);
-  if (level === undefined && levels.length > 0) return 1;
+  const chosen = await chooseLevel(tool, levels, opts);
+  if (!chosen) return 1;
   const paths = hostPaths();
-  let state = await startHost();
+  await startHost();
+  let state = await ask(paths, { op: "people" });
   const beside = state.agents.filter((a) => a.folder === folder);
   if (beside.length > 0) say(`\n${beside.map((a) => `@${a.name}`).join(" and ")} also ${beside.length > 1 ? "work" : "works"} in this folder. They can overwrite each other's changes.`);
 
@@ -91,7 +94,7 @@ async function startAgent(id: string, tool: HostedTool, opts: { level?: string; 
   const name = slugifyId(opts.name?.replace(/^@/, "") ?? `${path.basename(folder)}-${id}`);
   if (!name) throw new Error("Give it a name: --name NAME");
   const before = new Set((state = await ask(paths, { op: "state" })).agents.map((a) => a.name));
-  await ask(paths, { op: "start", agent: { name, person: allowed, tool: id, command, folder, path: process.env.PATH ?? "", level: level ?? null } });
+  await ask(paths, { op: "start", agent: { name, person: allowed, tool: id, command, folder, path: process.env.PATH ?? "", level: chosen.level } });
   // Up before this says so: what keeps it from starting is said here, not found out later.
   for (const end = Date.now() + START_MS; Date.now() < end; await Bun.sleep(200)) {
     const mine = (await ask(paths, { op: "state" })).agents.find((a) => !before.has(a.name) && a.folder === folder && a.tool === id);
@@ -123,11 +126,23 @@ async function levelsOf(command: string[], folder: string, tool: HostedTool): Pr
   }
 }
 
-async function chooseLevel(tool: HostedTool, levels: ToolLevel[], opts: { level?: string; yes?: boolean }): Promise<string | undefined> {
-  if (levels.length === 0) return undefined;
+/** How much it may do without asking, as its person says; undefined: not started after all. */
+async function chooseLevel(tool: HostedTool, levels: ToolLevel[], opts: { level?: string; yes?: boolean }): Promise<{ level: string | null } | undefined> {
   let level: ToolLevel | undefined;
   const io = process.stdin.isTTY ? createInterface({ input: process.stdin, output: process.stdout }) : undefined;
+  /** Said yes to, at the terminal or with --yes, before something runs that asks nobody. */
+  const sure = async (what: string): Promise<boolean> => {
+    if (opts.yes) return true;
+    if (!io) throw new Error(`${what}\nAdd --yes if you want that.`);
+    if (/^y(es)?$/i.test((await io.question(`${what} Sure? [y/N] `)).trim())) return true;
+    say("Not started.");
+    return false;
+  };
   try {
+    if (levels.length === 0) {
+      if (opts.level !== undefined) throw new Error(`${tool.name} has no levels`);
+      return !tool.unasked || (await sure(tool.unasked)) ? { level: null } : undefined;
+    }
     if (opts.level !== undefined) {
       level = levels.find((l) => l.id === opts.level);
       if (!level) throw new Error(`${tool.name} has no level "${opts.level}". It has: ${levels.map((l) => l.id).join(", ")}`);
@@ -135,21 +150,15 @@ async function chooseLevel(tool: HostedTool, levels: ToolLevel[], opts: { level?
       if (!io) throw new Error(`Say how much it may do without asking: --level ${levels.map((l) => l.id).join("|")}`);
       say("\nHow much may it do without asking you?");
       levels.forEach((l, i) => say(`  ${i + 1}  ${l.id.padEnd(12)} ${l.description ?? l.name}`));
+      const usual = String(Math.max(0, levels.findIndex((l) => l.id === "default")) + 1);
       while (!level) {
-        const answer = (await io.question(`Choose 1 to ${levels.length} [1]: `)).trim() || "1";
+        const answer = (await io.question(`Choose 1 to ${levels.length} [${usual}]: `)).trim() || usual;
         level = levels[Number(answer) - 1] ?? levels.find((l) => l.id === answer);
       }
     }
     say("The level is the tool's own. Agent Hub passes its questions on to you; it is no sandbox.");
-    if (tool.asksNobody.includes(level.id) && !opts.yes) {
-      if (!io) throw new Error(`"${level.id}" asks nobody before it changes files or runs commands. Add --yes if you want that.`);
-      const sure = await io.question(`With "${level.id}" it changes files and runs commands without asking anybody, also when somebody else writes to it. Sure? [y/N] `);
-      if (!/^y(es)?$/i.test(sure.trim())) {
-        say("Not started.");
-        return undefined;
-      }
-    }
-    return level.id;
+    if (tool.asksNobody.includes(level.id) && !(await sure(`With "${level.id}" it may change files and run commands without asking anybody, also when somebody else writes to it.`))) return undefined;
+    return { level: level.id };
   } finally {
     io?.close();
   }

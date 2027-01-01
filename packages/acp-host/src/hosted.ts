@@ -27,6 +27,8 @@ const LAST_TEXT_MAX = 20_000;
 /** What an agent ends with when a message needs no answer ("thanks!"): then nobody is told that one is missing. */
 const NO_REPLY = "No reply needed.";
 
+const UNREACHED = "The Hub can't be reached, and it had refused this agent before. Nothing was started.";
+
 type Phase =
   /** The tool is being started. */
   | "starting"
@@ -45,6 +47,7 @@ export interface HostedOptions {
   /** Tests only. */
   stopMs?: number;
   restartMs?: number;
+  admitMs?: number;
 }
 
 /** A call in a line, for the list of what a turn did. */
@@ -144,11 +147,21 @@ export class Hosted {
       onHosted: (order) => this.order(order),
       onJoined: () => {
         this.joined = true;
+        this.shut = undefined;
+        this.settled?.();
         // Said at each join: the Hub may have been set up anew, or not have heard of a change.
         store.report(agent.id, "agents", this.introduction());
         this.sendReports();
       },
       onLog: (line) => this.log(line),
+      onRefused: (why) => {
+        this.shut = why;
+        this.setRefused(true);
+        this.settled?.();
+        if (this.phase === "paused" || this.phase === "closed") return;
+        this.pause(`The Hub doesn't let it in: ${why}.`);
+        void this.endTool();
+      },
     });
     this.live = new ActivityLog((events, replay) => this.connection.sendActivity(events, replay));
     this.busTool = new BusTool(this.connection);
@@ -301,7 +314,46 @@ export class Hosted {
     this.turn = undefined;
   }
 
+  /** Why the Hub does not let it in, while its connection is closed for it. */
+  private shut?: string;
+  private settled?: () => void;
+
+  private setRefused(refused: boolean): void {
+    if (this.agent.refused === refused) return;
+    this.agent.refused = refused;
+    this.store.setRefused(this.agent.id, refused);
+  }
+
+  /**
+   * Whether the Hub takes it, before a pause is over: it must not run with nobody to ask (Codex #50952). One the Hub
+   * refused has to be taken again first, also after a restart of the host (Codex #50961); any other was let in before
+   * and may start offline.
+   */
+  private async admission(): Promise<void> {
+    if (!this.agent.refused && !this.connection.connected) return;
+    if (!this.connection.connected) {
+      const settled = new Promise<void>((resolve) => (this.settled = resolve));
+      if (this.shut !== undefined) this.connection.retry();
+      const inTime = await Promise.race([settled.then(() => true), Bun.sleep(this.options.admitMs ?? 10_000).then(() => false)]);
+      this.settled = undefined;
+      if (this.shut !== undefined) throw new Error(`The Hub still doesn't let it in: ${this.shut}. Remove this agent (agent-hub acp remove), or free its name on the Hub.`);
+      if (!inTime) throw new Error(UNREACHED);
+    }
+    try {
+      await this.connection.hosted("agents", { ...this.introduction(), paused: undefined });
+      this.setRefused(false);
+    } catch (error) {
+      if ((error as { status?: number }).status === 403) {
+        this.setRefused(true);
+        throw new Error(`${(error as Error).message}. Remove this agent (agent-hub acp remove), then start it again.`);
+      }
+      if (this.agent.refused) throw new Error(UNREACHED);
+    }
+  }
+
   async resume(): Promise<void> {
+    if (this.phase !== "paused") return;
+    await this.admission();
     if (this.phase !== "paused") return;
     for (const card of this.store.cards(this.agent.id)) if (card.kind === "paused") this.store.closeCard(this.agent.id, card.id, "taken");
     this.agent.paused = null;
@@ -423,7 +475,7 @@ export class Hosted {
         seqs: said.seqs,
         read: [...turn.read],
         startedAt: said.startedAt,
-        reason: stopped ? "cancelled" : said.reason,
+        reason: stopped ? "stopped" : said.reason,
         ...(draft ? { text: draft } : {}),
       });
     });
@@ -495,7 +547,7 @@ export class Hosted {
       this.status.refresh();
       return this.sendReports();
     }
-    if (card.kind === "paused") return void this.resume();
+    if (card.kind === "paused") return void this.resume().catch((error: Error) => this.log(error.message));
     if (this.phase !== "interrupted") return void (this.early = order);
     const turn = this.store.openTurn(this.agent.id);
     if (!turn || turn.id !== card.turn) return;
@@ -654,6 +706,7 @@ export class Hosted {
       for (let report; (report = this.store.nextReport(this.agent.id)); ) {
         try {
           const answer = await this.connection.hosted<{ card?: boolean; over?: string[] }>(report.route, report.body);
+          if (report.route === "agents") this.setRefused(false);
           for (const id of answer.over ?? []) this.over(id);
           if (report.route === "finished" && !answer.card) this.store.forgetCard(report.body.id as string);
         } catch (error) {
@@ -663,6 +716,15 @@ export class Hosted {
             return;
           }
           this.log(`the Hub refused ${report.route}: ${(error as Error).message}`);
+          // Nobody could be asked anything then: it does not work on alone.
+          const agentRefused = report.route === "agents" && refused === 403;
+          if (agentRefused) this.setRefused(true);
+          if (agentRefused && this.phase !== "paused") {
+            this.store.reported(report.id);
+            this.pause(`${(error as Error).message}. Remove this agent (agent-hub acp remove), then start it again.`);
+            void this.endTool();
+            return;
+          }
         }
         this.store.reported(report.id);
       }

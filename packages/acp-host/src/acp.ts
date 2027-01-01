@@ -15,6 +15,8 @@ export interface ToolQuestion {
 export interface ToolCall {
   id: string;
   title?: string;
+  /** The tool's own name of what it calls, where it gives one apart from the title. */
+  tool?: string;
   kind?: string;
   status?: string;
   input?: unknown;
@@ -93,6 +95,9 @@ function objectIn(json: string): Json | undefined {
 function callOf(raw: Json): Partial<ToolCall> {
   const call: Partial<ToolCall> = {};
   if (text(raw.title)) call.title = raw.title as string;
+  // OpenCode's `name`, Qwen Code's `_meta.toolName`: neither is the protocol's.
+  const tool = text(raw.name) ?? (isObject(raw._meta) ? text(raw._meta.toolName) : undefined);
+  if (tool) call.tool = tool;
   if (text(raw.kind)) call.kind = raw.kind as string;
   if (text(raw.status)) call.status = raw.status as string;
   // An empty one is none: what the call was seen with before stays.

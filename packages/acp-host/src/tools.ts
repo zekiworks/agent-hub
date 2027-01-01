@@ -9,6 +9,8 @@ export interface HostedTool {
   command: string[];
   tried: string;
   signIn: string;
+  /** For a tool without levels: what it does without asking, and where that is set. Confirmed once at the start. */
+  unasked?: string;
   /** Levels that ask nobody: `agent-hub acp` asks once more before it starts one. */
   asksNobody: string[];
   /**
@@ -24,7 +26,27 @@ export const TOOLS: Record<string, HostedTool> = {
     command: ["kimi", "acp"],
     tried: "2.8.1",
     signIn: "kimi login",
-    asksNobody: ["yolo"],
+    // 2.8 says that "yolo" approves everything, 2.12 that "auto" does.
+    asksNobody: ["auto", "yolo"],
     isHub: (call, server) => call.title === `mcp__${server}__message-bus`,
+  },
+  qwen: {
+    name: "Qwen Code",
+    command: ["qwen", "--acp"],
+    tried: "0.28.4",
+    signIn: "qwen",
+    asksNobody: ["yolo"],
+    isHub: (call, server) => call.tool === `mcp__${server}__message-bus`,
+  },
+  opencode: {
+    name: "OpenCode",
+    command: ["opencode", "acp"],
+    tried: "2.3.0",
+    signIn: "opencode auth login",
+    unasked: 'OpenCode has no levels. Unless its settings say "ask" ("permission" in opencode.json), it changes files and runs commands without asking anybody, also when somebody else writes to it.',
+    asksNobody: [],
+    // In its "code mode" a call of the tool is a piece of code, which could do anything else too: that is asked about,
+    // where its settings ask about code.
+    isHub: (call, server) => call.tool === `${server}_message-bus`,
   },
 };

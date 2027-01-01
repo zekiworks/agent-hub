@@ -371,10 +371,11 @@ export class HostedAgents {
     const seqs = this.messages(body, "seqs");
     const asked = seqs.filter((m) => m.fromKind === "human" && m.wake?.includes(row.agent) && !m.deletedAt);
     const left = asked.filter((m) => !this.answeredSince(row.agent, m, startedAt));
-    if (left.length === 0 || reason === "cancelled") return { card: false };
+    if (left.length === 0 || reason === "stopped") return { card: false };
     for (const message of left) this.setNote(message, row.agent, { state: "finished", person: row.person });
     const text = typeof body.text === "string" ? body.text.trim() : "";
-    const error = reason.startsWith("error: ") ? reason : reason === "end_turn" ? "" : `It stopped early: ${reason.replaceAll("_", " ")}.`;
+    // "cancelled" though nobody said stop: a tool that ends its turn when its person refuses something (Qwen Code). They know.
+    const error = reason.startsWith("error: ") ? reason : reason === "end_turn" || reason === "cancelled" ? "" : `It stopped early: ${reason.replaceAll("_", " ")}.`;
     if (!text && !error) return { card: false };
     const last = left.findLast((m) => this.readable(row.person, m));
     const sources = [...seqs, ...this.messages(body, "read")];
