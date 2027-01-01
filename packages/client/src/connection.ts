@@ -16,6 +16,7 @@ import type {
   ConversationResponse,
   EmailRequest,
   EmailResponse,
+  HostedOrder,
   ReadResponse,
   AgentStatus,
   AgentServerFrame,
@@ -78,6 +79,8 @@ export interface BusConnectionOptions {
   onReceipt?: (receipt: ReceiptEvent) => void;
   /** Someone started (true) or stopped (false) watching this agent's live output on the website. */
   onWatch?: (on: boolean) => void;
+  /** To an agent that runs in Agent Hub (packages/acp-host): stop your turn, or what its person chose on a card. */
+  onHosted?: (order: HostedOrder) => void;
   onLog?: (line: string) => void;
   /** This machine's token waits for a person's OK; `code` is what they approve (also logged). */
   onPending?: (code: string) => void;
@@ -231,6 +234,9 @@ export class BusConnection {
       case "watch":
         this.options.onWatch?.(frame.on);
         return;
+      case "hosted":
+        this.options.onHosted?.(frame.order);
+        return;
       case "pending":
         this.log(
           `waiting for a person to allow this machine on the Hub: code ${frame.code} (on the Hub website, or \`agent-hub approve ${frame.code}\` on the Hub's host)`
@@ -262,6 +268,15 @@ export class BusConnection {
     this.sendFrame({ type: "status", status });
   }
 
+  /** For packages/acp-host: what a hosted agent tells the Hub (`/api/hosted/…`), as this agent. */
+  hosted<T>(route: string, body: Record<string, unknown>): Promise<T> {
+    return this.request<T>(`/api/hosted/${route}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...body, from: this.requireId() }),
+    });
+  }
+
   /** Live output for watchers; dropped when not connected (a later watch gets a fresh replay). */
   sendActivity(events: ActivityEvent[], replay: boolean): void {
     this.sendFrame({ type: "activity", events, ...(replay ? { replay: true } : {}) });
@@ -284,7 +299,7 @@ export class BusConnection {
     headers.set("X-Agent-Session", this.sessionKey);
     const res = await fetch(`${this.baseUrl}${pathname}`, { ...init, headers });
     const body = (await res.json().catch(() => ({}))) as T & { error?: string };
-    if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status} from ${pathname}`);
+    if (!res.ok) throw Object.assign(new Error(body.error ?? `HTTP ${res.status} from ${pathname}`), { status: res.status });
     return body;
   }
 

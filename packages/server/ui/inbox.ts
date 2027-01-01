@@ -20,6 +20,7 @@ import { renderSidebar } from "./sidebar";
 import { conversationTitle, state } from "./state";
 import { fetchMessage, mentionNodes } from "./text";
 import { closeWindowButton } from "./dialogs";
+import { hostedWaiting, renderHosted, visibleText } from "./hosted";
 import { checkLines } from "./requestcheck";
 import { dictated } from "./dictate";
 
@@ -276,14 +277,16 @@ export async function refreshWaiting(): Promise<void> {
 
 /** Open tasks for me: assigned ones and my own (Can #12197), and the messages waiting for my answer (Ümit #14881). */
 function openTotal(): number {
-  return counts.open + state.ownTasks.filter((t) => t.doneAt === undefined).length + (waiting?.items.length ?? 0);
+  return counts.open + state.ownTasks.filter((t) => t.doneAt === undefined).length + (waiting?.items.length ?? 0) + hostedWaiting().length;
 }
 
 /** ✉'s tooltip: what is open, unread and waiting. */
 function railTitle(): string {
   const answers = waiting?.items.length ?? 0;
-  const tasks = openTotal() - answers;
+  const agents = hostedWaiting().length;
+  const tasks = openTotal() - answers - agents;
   const parts = [
+    ...(agents > 0 ? [agents === 1 ? "an agent waits for you" : `${agents} questions of your agents`] : []),
     ...(tasks > 0 ? [`${tasks} open task${tasks === 1 ? "" : "s"}${counts.unread ? `, ${counts.unread} unread` : ""}`] : []),
     ...(answers > 0 ? [`${answers} waiting for your answer`] : []),
   ];
@@ -815,21 +818,6 @@ function renderEvidence(message: Message, actions: HTMLElement): HTMLElement {
 /** The relayed request whose command each card (its actions) showed: its ✓ Approve sends its id. */
 const shownPermissions = new WeakMap<HTMLElement, string>();
 
-/** Invisible or direction-changing characters, shown as their code (Codex #33748: what runs is what is read). */
-const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
-
-function visibleText(text: string): Node[] {
-  const out: Node[] = [];
-  let at = 0;
-  for (const match of text.matchAll(HIDDEN)) {
-    if (match.index > at) out.push(document.createTextNode(text.slice(at, match.index)));
-    out.push(h("span", "task-command-hidden", `\\u{${match[0].codePointAt(0)!.toString(16).padStart(4, "0")}}`));
-    at = match.index + match[0].length;
-  }
-  if (at < text.length) out.push(document.createTextNode(text.slice(at)));
-  return out;
-}
-
 /**
  * A tool's "may I run this?" (Ümit #33599, Codex #33748): the exact command and where it runs, fetched for the person
  * asked only, with invisible characters shown; ✓ Approve waits for it, and goes once it is decided or expired (the
@@ -953,7 +941,7 @@ registerExtension({
     icon: "mail",
     label: () => (openTotal() > 0 ? `Your inbox, ${openTotal()} open` : "Your inbox"),
     title: railTitle,
-    badge: () => (openTotal() > 0 ? { text: String(openTotal()), tone: counts.unread > 0 ? "unread" : "open" } : undefined),
+    badge: () => (openTotal() > 0 ? { text: String(openTotal()), tone: counts.unread > 0 || hostedWaiting().length > 0 ? "unread" : "open" } : undefined),
   },
   render: (body) => {
     const root = h("div", "inbox pane-pad");
@@ -973,6 +961,7 @@ registerExtension({
       bar.append(b);
     }
     root.append(bar);
+    const agents = box === "mine" && renderHosted(root);
     // This filters tasks only, not "Waiting for your answer". Keep it beside the task lists instead of the Inbox
     // close button, where "closed too" looked like another way to close the pane (Ümit #16125, #16126).
     const answers = box === "mine" && renderWaiting(root);
@@ -992,9 +981,9 @@ registerExtension({
     const own = box === "mine" && renderOwnTasks(root);
     if (!data) root.append(h("p", "check-note", "Loading…"));
     else if (data.messages.length === 0) {
-      if (!own && !answers) root.append(h("p", "check-note", box === "mine" ? "No tasks for you. Make any message a task for yourself with its task button (hover, or tap it on a phone)." : "No tasks you assigned."));
+      if (!own && !answers && !agents) root.append(h("p", "check-note", box === "mine" ? "No tasks for you. Make any message a task for yourself with its task button (hover, or tap it on a phone)." : "No tasks you assigned."));
     } else {
-      if (own || answers) root.append(h("h3", "inbox-section", "Given to you"));
+      if (own || answers || agents) root.append(h("h3", "inbox-section", "Given to you"));
       const list = h("ul", "inbox-list");
       const byId = new Map(data.conversations.map((c) => [c.id, c]));
       for (const message of data.messages) list.append(renderCard(message, byId.get(message.conversationId)));
