@@ -1373,7 +1373,7 @@ export async function changeMessage(ctx: BusContext, req: Request, seq: number, 
     ctx.hub.messageChanged(ctx.db.getMessage(seq) ?? message, conversation);
   }
   const changed = ctx.db.getMessage(seq) ?? message;
-  ctx.review?.onChanged(changed, conversation);
+  ctx.review?.onChanged(changed);
   // The task extension keeps a copy of a bug's message for the Inbox: give it the new text.
   if (changed.task && action === "edit") await ctx.extensions?.posted({ message: changed, conversation });
   return { message: changed };

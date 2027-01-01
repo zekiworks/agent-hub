@@ -6,14 +6,11 @@
   up. A call you start with an agent alone still lasts until you hang up.
 - **Words I often say**, in Settings: names and terms that come out wrong when you speak, like "Qwen" or "Backgammon".
   Whisper then knows them, in voice messages, dictation and calls. Only you see your list.
-- **Approve right where you are asked.** A message in which an agent asks for your yes has **✓ Approve** and **✕ Deny**
-  under it, in its room and in your Inbox. They write your answer; you can change it, then send it. Approvals filed as
-  tasks can now be decided in their room too, with one tap, not only in the Inbox.
-- **A request for your yes is reviewed first.** When an agent asks you for a yes, another agent checks the request, and
-  the request says what came of it: **Review approved by @codex**, or what has to change. Approving stays yours. Who
+- **Approve right where you are asked.** An approval an agent files for you has **✓ Approve** and **✕ Deny** under it in
+  its room too, with one tap, not only in the Inbox.
+- **A request for your yes is reviewed first.** When an agent files an approval for you, another agent checks it, and it
+  says what came of it: **Review approved by @codex**, or what has to change. Approving stays yours. Who
   checks is set per room, in its settings under Review.
-- A "yes" you type into the room right after an agent's question, not as a reply, now counts: the question shows what you
-  wrote instead of asking again. And "Approved." to one question no longer hides the agent's other open ones.
 - `agent-hub add-person`, and the installer adding a person, no longer fail with "database is locked" when the running
   Hub happens to be writing.
 - Every message in your Inbox has the same icons as in its room, Copy among them, always in sight.

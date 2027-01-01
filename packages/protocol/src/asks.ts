@@ -1,38 +1,5 @@
-// Whether a message asks somebody for a yes, in its own words: the website puts ✓ Approve and ✕ Deny under it (Ümit
-// #49552), and the Hub has another agent check it before that (Ümit #50046).
-import { mentionedIds } from "./address";
-
-const YES = "(?:yes|OK|okay|approval|go-ahead|permission|decision)";
-/** How agents ask for a yes, in English and Turkish. */
-const ASKS = new RegExp(
-  [
-    `\\b(?:may|shall|should|can) (?:I|we)\\b[^.!?\\n]{0,240}\\?`,
-    `\\b(?:needs?|wait(?:s|ing)? (?:for|on)|until|pending|without|after|with) (?:an? |the |any |your |(?<whose>@[\\w-]+)(?:['’]s)? )?${YES}\\b(?! (?:as|to #|in #))(?: (?:from|by|of) (?<from>@[\\w-]+))?`,
-    `\\bapproval (?:is )?(?:needed|required|pending)\\b`,
-    `\\bplease approve\\b`,
-    `\\b(?:do you approve|OK (?:to|with|for))\\b[^.!?\\n]{0,240}\\?`,
-    `\\bonay(?:ın|ını|ınız|ınızı)?\\b[^.\\n]{0,40}(?:bekl|gerek|lazım|ver)`,
-    `\\bonaylıyor mu`,
-  ].join("|"),
-  "gi"
-);
-/** Whom a sentence or a line speaks to: the names it starts with. "@codex's check" speaks of someone. */
-const SPEAKS_TO = /^[\s*_>-]*((?:@(?:\{[^}\n]*\}|[\w-]+)(?!['’\w-])[\s,:*]*(?:and |ve )?)+)/;
-
-/** `text` asks `me` for a yes, in its own words (not in a quote or in code), in a sentence that is not for somebody else. */
-export function asksForYes(text: string, me: string): boolean {
-  const own = text.replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g, " ").replace(/^>.*$/gm, " ");
-  for (const { index, groups } of own.matchAll(ASKS)) {
-    // "I wait for @codex's go-ahead" asks codex; "May I send it to @codex?" asks me.
-    const giver = groups?.whose ?? groups?.from;
-    if (giver && !mentionedIds(giver).includes(me)) continue;
-    const line = own.slice(own.lastIndexOf("\n", index - 1) + 1);
-    const before = own.slice(0, index).split(/[.!?:]\s+|\n/).at(-1)!.length;
-    const names = SPEAKS_TO.exec(own.slice(index - before)) ?? SPEAKS_TO.exec(line);
-    if (!names || mentionedIds(names[1]!).includes(me)) return true;
-  }
-  return false;
-}
+// A request for a person's yes: an approval an agent files (task=approval). What a message says in words is never read as
+// one (Can #50555). Another agent reviews it first (Ümit #50046).
 
 /** One agent's word on a request for a yes, from the beginning of its reply; "said": it gave neither ✓ nor ✕. */
 export interface RequestReview {
@@ -105,19 +72,6 @@ export function verdictOf(text: string): Pick<RequestReview, "verdict" | "text">
   const words = from.replace(refusal ? REFUSES : approved ? APPROVES : /^$/, "").trim() || lines[lines.indexOf(from) + 1] || "";
   const plain = words.replace(/\*\*|`/g, "").trim();
   return { verdict, text: plain.length > 240 ? `${plain.slice(0, 239)}…` : plain };
-}
-
-const LOOSE = /^\s*(?:@(?:\{[^}\n]*\}|[\w-]+)[\s,:]+)?(?:yes|no|ok|okay|(?:not )?approved|denied|evet|hayır|tamam|onay(?:landı|lıyorum)?)(?=\s*(?:$|[.,;:!\n–—-])|\s+please\b)/iu;
-
-/**
- * A yes or a no that stands for itself at the beginning of `text` ("yes. so they solve 4?"), as people write it into the
- * room without a reply; not "No errors in the logs" (Codex #50223). `to`: whom
- * it names first, before or after that: "OK, @bob, see you at six" is for bob.
- */
-export function looseDecision(text: string): { to?: string } | undefined {
-  if (!LOOSE.test(text)) return undefined;
-  const to = mentionedIds(text)[0];
-  return to === undefined ? {} : { to };
 }
 
 /** A person's answer to a request that is nothing but the decision ("Approved.", "OK", "Not approved: too dear"). */

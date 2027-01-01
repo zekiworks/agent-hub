@@ -23,7 +23,7 @@ import type {
 import { BUG_LINK_KINDS, SYSTEM_AGENT_ID, bugLinks, etaWords, taskOf } from "@agent-bus/protocol";
 import type { BusContext } from "./context";
 import type { ParticipantRecord, PermissionRow, StoredReview } from "./db";
-import { mayRead } from "./conversations";
+import { mayRead, type Reader } from "./conversations";
 import { HttpError } from "./http";
 import { peopleOnBug, recipientsFor } from "./messages";
 import { noticeHeld, owe, spendWakes, type Spent } from "./wake-budget";
@@ -934,10 +934,30 @@ export class ExtensionRuntime {
     }
   }
 
-  async tasks(viewer: string, box: "mine" | "assigned", state: "open" | "all"): Promise<TasksResponse> {
-    const who = this.ctx.hub.knownParticipant(viewer);
-    if (!who) throw new HttpError(400, `Unknown participant "${viewer}"`);
-    return this.call<TasksResponse>("/queries/tasks", { v: 1, viewer, box, state });
+  /**
+   * The tasks of `viewer` (GET /api/tasks). Their state is the extension's; the message, where it is and another agent's
+   * review of it (Ümit #50046) are the Hub's: the extension keeps both as they were posted, and a thread may have moved
+   * since (Codex #50580). Without those deleted, or now where the viewer may not read.
+   */
+  async tasks(viewer: Reader, box: "mine" | "assigned", state: "open" | "all"): Promise<TasksResponse> {
+    const list = async (box: string, state: string): Promise<Pick<TasksResponse, "messages" | "conversations">> => {
+      const found = await this.call<TasksResponse>("/queries/tasks", { v: 1, viewer: viewer.id, box, state });
+      const conversations = new Map<string, Conversation>();
+      const messages: Message[] = [];
+      for (const { seq, task, ext } of found.messages) {
+        const message = this.ctx.db.getMessage(seq);
+        const conversation = message && !message.deletedAt ? this.ctx.db.getConversation(message.conversationId) : null;
+        if (!message || !conversation || !mayRead(this.ctx, conversation, viewer)) continue;
+        conversations.set(conversation.id, conversation);
+        messages.push({ ...message, ext: { ...message.ext, ...(ext?.task && { task: ext.task }) }, ...(task && { task }) });
+      }
+      return { messages, conversations: [...conversations.values()] };
+    };
+    const listed = await list(box, state);
+    // The numbers are of what waits for the viewer, whichever box is asked for.
+    const mine = box === "mine" ? listed : await list("mine", "open");
+    const waiting = mine.messages.flatMap((m) => m.task?.assignees.filter((a) => a.id === viewer.id && (a.state === "open" || a.state === "accepted")) ?? []);
+    return { ...listed, open: waiting.length, unread: waiting.filter((a) => a.readAt === undefined).length };
   }
 
   /**
