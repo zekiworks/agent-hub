@@ -5,6 +5,7 @@ import { askText } from "./dialogs";
 import { dom } from "./dom";
 import { postJson } from "./api";
 import { agentDetail, errorText, nameList, relativeTime } from "./format";
+import { holdText } from "./hosted";
 import { h } from "./html";
 import { presenceDot } from "./presence";
 import { icon, setIcon } from "./icons";
@@ -667,7 +668,7 @@ function renderAgentList(): void {
     // is on the agent's page.
     const busy = agent.online && agent.status?.state === "busy";
     // Online without a status (Hermes reports none yet): a green ring, not the full green of "idle" (Can, 15 Nov).
-    const unknown = agent.online && !agent.status;
+    const unknown = agent.online && (!agent.status || agent.status.hold === "paused" || agent.status.hold === "interrupted");
     const dot = h("span", `dot ${busy ? "dot-busy" : unknown ? "dot-unknown" : agent.online ? "dot-on" : "dot-off"}`);
     const text = h("span", "side-item-text");
     const displayName = agent.settings.displayName || agent.id;
@@ -679,7 +680,8 @@ function renderAgentList(): void {
       name.append(" ", err);
     }
     text.append(name);
-    const detail = agentDetail(agent, showHost);
+    // One that runs in Agent Hub and waits for its person, or is paused, says so first (hosted.ts).
+    const detail = [holdText(agent), agentDetail(agent, showHost)].filter(Boolean).join(" · ");
     if (detail) text.append(h("span", "side-item-detail", detail));
     button.append(dot, text);
     // The row stands for my DM with it: its unread count shows here.
