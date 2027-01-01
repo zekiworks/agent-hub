@@ -3,7 +3,7 @@
 // every new message there, the Hub asks the extension, which asks all the room's models at once whether the message
 // needs a review (a design decision, an impactful claim, an impactful decision such as stopping work or switching
 // model) and stores each model's decision. When at least one says it does, the Hub wakes the reviewers with an @system
-// reply to the message, marked "review>". A message that asks a person for a yes is not put to the models: one of the
+// reply to the message, marked "review>". An approval filed for a person is not put to the models: one of the
 // room's checkers is asked to check it first, always (Ümit #50046; request-check.ts). Off unless the Hub is started with such an extension.
 import {
   SYSTEM_AGENT_ID,
@@ -20,7 +20,7 @@ import { conversationPart, fetchBox, type BoxExtension } from "./boxes";
 import type { BusContext } from "./context";
 import { HttpError, readJsonObject } from "./http";
 import { recipientsFor } from "./messages";
-import { answersMoved, checkAnswered, isCheck, isDecision, peopleAsked, reviewsOf, setCheck } from "./request-check";
+import { answersMoved, checkAnswered, isCheck, isDecision, peopleAsked, reviewsOf, setCheck, stillAsked } from "./request-check";
 import { noticeHeld, owe, spendWakes } from "./wake-budget";
 
 /** Several small models are asked one after another on the extension's side when they share a GPU. */
@@ -145,27 +145,26 @@ export class Review {
     this.start(message, conversation);
   }
 
-  /** Its writer changed or deleted `message`: a checker's answer counts as it is now, and a request as it reads now is checked anew. */
-  onChanged(message: Message, conversation: Conversation): void {
-    if (isCheck(this.ctx, message)) return checkAnswered(this.ctx, message);
-    if (reviewable(conversation) && peopleAsked(this.ctx, message, conversation).length > 0) this.start(message, conversation);
+  /** Its writer changed or deleted `message`: a checker's answer counts as it is now. A filed approval's words never change. */
+  onChanged(message: Message): void {
+    if (isCheck(this.ctx, message)) checkAnswered(this.ctx, message);
   }
 
   /**
    * Messages `seqs` are in `conversation` now, before anyone is told. A request among them keeps the verdicts that came
-   * along, and without any it is checked there anew, unless a person has answered it.
+   * along, and without any it is checked there anew, unless it is decided.
    */
   onMoved(seqs: readonly number[], conversation: Conversation): void {
-    const { db, hub } = this.ctx;
+    const { db } = this.ctx;
     answersMoved(this.ctx, seqs);
     for (const seq of seqs) {
       const stored = db.storedCheck(seq);
       const message = stored && db.getMessage(seq);
-      if (!message || stored.revision !== (message.editedAt ?? 0) || peopleAsked(this.ctx, message, conversation).length === 0) continue;
+      if (!message || peopleAsked(this.ctx, message, conversation).length === 0) continue;
       const check = { ...stored, room: conversation.id };
       const reviews = reviewsOf(this.ctx, message, check).filter((r) => seqs.includes(r.seq));
       if (reviews.some((r) => r.verdict !== "said")) setCheck(this.ctx, message, { ...check, reviews });
-      else if (reviewable(conversation) && !db.repliesTo(seq).some((m) => hub.isHuman(m.from) && !m.deletedAt)) this.start(message, conversation);
+      else if (reviewable(conversation) && stillAsked(this.ctx, message, conversation).length > 0) this.start(message, conversation);
     }
   }
 
@@ -176,7 +175,7 @@ export class Review {
   }
 
   private async ask(message: Message, conversation: Conversation): Promise<void> {
-    const asks = peopleAsked(this.ctx, message, conversation);
+    const asks = stillAsked(this.ctx, message, conversation);
     const body: BoxReviewBody = {
       v: 1,
       kind: "review",
@@ -199,8 +198,9 @@ export class Review {
     const now = this.ctx.db.getConversation(conversation.id);
     if (!now) return;
     if (answer.checkers?.length) {
-      // Edited meanwhile, its new words are asked about on their own.
-      if ((current.editedAt ?? 0) === (message.editedAt ?? 0)) this.check(current, now, asks, answer.checkers);
+      // Who still has to answer now: some may have while the extension did.
+      const left = stillAsked(this.ctx, current, now);
+      if (left.length > 0) this.check(current, now, left, answer.checkers);
       return;
     }
     const reviewers = (answer.reviewers ?? []).filter((id) => id !== message.from && id !== SYSTEM_AGENT_ID && now.members.includes(id));

@@ -643,14 +643,16 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       if (!extensions) throw new HttpError(503, "The task extension is not configured");
       const box = url.searchParams.get("box") === "assigned" ? "assigned" : "mine";
       const state = url.searchParams.get("state") === "all" ? "all" : "open";
-      const id = viewer.kind === "human" ? viewer.id : (url.searchParams.get("for") ?? "");
+      let reader = viewer;
       if (viewer.kind === "agent") {
+        const id = url.searchParams.get("for") ?? "";
         const agent = ctx.hub.knownParticipant(id);
         if (!agent) throw new HttpError(400, `Unknown agent "${id}"`);
         if (agent.kind !== "agent") throw new HttpError(403, `An agent token does not read @${agent.id}'s tasks`);
         ctx.checkWriter(req, agent);
+        reader = { id: agent.id, kind: "agent" };
       }
-      return json(await extensions.tasks(id, box, state));
+      return json(await extensions.tasks(reader, box, state));
     }
     // An approval tied to a commit: whether a newer commit was reported to its bug since (Ümit #33337).
     const evidenceMatch = method === "GET" ? /^\/api\/tasks\/(\d+)\/evidence$/.exec(pathname) : null;

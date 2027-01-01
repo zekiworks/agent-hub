@@ -3,15 +3,18 @@
 // `check`: "@codex is checking this request", then "Review approved by @codex". It is worked out anew from the replies
 // whenever one comes, changes, moves or goes, and holds for the request's room and wording only (db.ts, toMessage). It is
 // a review, never the person's approval (Codex #50048).
-import { asksForYes, isCheckNotice, isPlainDecision, mentions, REQUEST_CHECK, requestCheck, SYSTEM_AGENT_ID, verdictOf, type Conversation, type Message, type RequestCheck, type RequestReview } from "@agent-bus/protocol";
+import { isCheckNotice, isPlainDecision, REQUEST_CHECK, requestCheck, SYSTEM_AGENT_ID, verdictOf, type Conversation, type Message, type RequestCheck, type RequestReview } from "@agent-bus/protocol";
 import type { BusContext } from "./context";
 
-/** The people of `conversation` whose yes agent message `message` asks for: a filed approval's, else by its words, as the website reads it. */
+/** The people of `conversation` whose yes agent message `message` asks for: those its approval is filed for, never by its words (Can #50555). */
 export function peopleAsked(ctx: BusContext, message: Message, conversation: Conversation): string[] {
-  if (message.fromKind !== "agent" || message.from === SYSTEM_AGENT_ID || message.deletedAt || message.forwarded) return [];
-  const people = conversation.members.filter((id) => ctx.hub.isHuman(id));
-  if (message.task) return message.task.type === "approval" ? message.task.assignees.map((a) => a.id).filter((id) => people.includes(id)) : [];
-  return people.filter((id) => (mentions(message.text, id) || message.quote?.from === id) && asksForYes(message.text, id));
+  if (message.fromKind !== "agent" || message.deletedAt || message.task?.type !== "approval") return [];
+  return message.task.assignees.map((a) => a.id).filter((id) => ctx.hub.isHuman(id) && conversation.members.includes(id));
+}
+
+/** Those of `peopleAsked` who have not answered yet: a check is for them. */
+export function stillAsked(ctx: BusContext, message: Message, conversation: Conversation): string[] {
+  return peopleAsked(ctx, message, conversation).filter((id) => message.task!.assignees.some((a) => a.id === id && (a.state === "open" || a.state === "accepted")));
 }
 
 /** The message `message` answers, or, answering the notice that asked for a check, the request that is about. */
@@ -48,11 +51,9 @@ export function setCheck(ctx: BusContext, request: Message, check: RequestCheck)
 
 /**
  * The checkers' answers to `request` as it reads now, in its room: one each, the latest with a verdict, else the latest.
- * Once it was edited only an answer to the notice of these words counts: whoever answers the request itself, or an
- * earlier notice, may have read the old ones (Codex #50088).
  */
 export function reviewsOf(ctx: BusContext, request: Message, check: Pick<RequestCheck, "checkers" | "notice">): RequestReview[] {
-  const answers = [...(request.editedAt ? [] : ctx.db.repliesTo(request.seq)), ...(check.notice ? ctx.db.repliesTo(check.notice) : [])]
+  const answers = [...ctx.db.repliesTo(request.seq), ...(check.notice ? ctx.db.repliesTo(check.notice) : [])]
     .filter((m) => m.from !== request.from && check.checkers.includes(m.from) && !m.deletedAt && m.conversationId === request.conversationId)
     .sort((a, b) => b.seq - a.seq);
   const said = new Map<string, RequestReview>();

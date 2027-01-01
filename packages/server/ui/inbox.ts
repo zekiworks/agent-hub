@@ -19,8 +19,8 @@ import { navigate, viewHash } from "./routing";
 import { renderSidebar } from "./sidebar";
 import { conversationTitle, state } from "./state";
 import { fetchMessage, mentionNodes } from "./text";
-import { checkLines, decideButtons, waitsForMyYes } from "./decide";
 import { closeWindowButton } from "./dialogs";
+import { checkLines } from "./requestcheck";
 import { dictated } from "./dictate";
 
 type Box = "mine" | "assigned";
@@ -501,7 +501,6 @@ function waitingCard(item: NeedsResponse["items"][number], byId: Map<string, Con
     rate("✓", "needed", "needs-rating-needed", "Needed my answer: positive training label");
     rate("✕", "not-needed", "needs-rating-not-needed", "Did not need my answer: negative training label");
   }
-  if (waitsForMyYes(message)) actions.append(decideButtons(message, () => void refreshWaiting()));
   if (label) note.textContent = "Saved for training";
   actions.append(note);
   card.append(close, head, text, actions);

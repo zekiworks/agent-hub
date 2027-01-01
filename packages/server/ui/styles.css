@@ -2217,20 +2217,13 @@ button:disabled {
 .msg-check-changes > strong {
   color: var(--danger);
 }
-/* ✓ Approve and ✕ Deny under a message that asks me for a yes (decide.ts; Ümit #49552). */
+/* ✓ Approve and ✕ Deny under an approval filed for me (approvalButtons, inbox.ts; Ümit #49552). */
 .msg-decide {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-top: 8px;
-}
-/* Only there to switch all of it off at once while my answer is on its way. */
-.msg-decide-box {
-  display: contents;
-}
-.msg-decide-box[hidden] {
-  display: none;
 }
 .msg-decide > .task-evidence {
   flex: 1 1 100%;

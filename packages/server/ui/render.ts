@@ -20,8 +20,8 @@ import { setTitleBase } from "./notify";
 import { navigate, threadHash, viewHash } from "./routing";
 import { replaceAddress } from "./nav";
 import { renderSidebar } from "./sidebar";
-import { checkLines, roomDecide } from "./decide";
 import { approvalButtons, ownTaskButton, renderTaskBadge } from "./inbox";
+import { checkLines } from "./requestcheck";
 import { linkPreviewsFor } from "./linkpreview";
 import { forwardButton, renderForwarded, renderForwards } from "./forward";
 import { draggableMessage, movable, movableThread, moveButton, moveTarget } from "./move";
@@ -1083,7 +1083,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   if (check) li.append(check);
   // An agent asks me for a yes: ✓ Approve and ✕ Deny right here (Ümit #49552). Only in the room: what is kept for it
   // there must not move to a card (Codex #49709).
-  const decide = elsewhere ? undefined : (roomDecide(message) ?? approvalButtons(message));
+  const decide = elsewhere ? undefined : approvalButtons(message);
   if (decide) li.append(decide);
   const receipts = page ? null : renderReceipts(message);
   if (receipts) li.append(receipts);
