@@ -203,7 +203,9 @@ approvals waiting for you, then messages waiting for your answer that came while
 them (the 5 that most models think need you, surest first, then **See all in your Inbox**, which opens the Inbox's
 For me, with older ones too). Then, folded: agents blocked (a task an agent turned down, a tool's request to you that
 nobody answered in time), tasks done, new bugs, bugs fixed and verified. Each line opens to links to the messages.
-Only conversations you read and take part in (or their project),
+What you attend to stays in the card until you close it and changes colour: **✓ You approved this**, **✕ You denied
+this** or **✓ You answered this**, so that a tap on the wrong one shows. **Comment** beside each opens its message with the
+box ready for a reply, before or after you decide. Only conversations you read and take part in (or their project),
 or things that name you, count. Drag the card by its title row, with the mouse or a finger, to anywhere on the screen;
 each device keeps where you left it, and a double click or tap on the title row puts it back. ✕ hides the card on
 every device; **Tools → While you were away…** shows the last one again. The counts come from what the Hub

@@ -214,6 +214,23 @@ test("back after a time away, a person gets each thing that happened meanwhile o
   }
 }, 30_000);
 
+test("an approval she decides stays in the summary with what she decided, and counts as waiting no more (Ümit #51031)", async () => {
+  const approvals = async () => (await summaryOf("maya")).sections.find((section) => section.kind === "approvals");
+  const [deploy] = (await approvals())!.items;
+  const second = (await alpha.connection.write({ to: "@@ops" }, "@maya May I restart it?", { wake: [], task: { type: "approval" } })).message;
+  expect((await as("maya", `/api/tasks/${deploy!.seq}/reject`, { reason: "not today" })).status).toBe(200);
+  const after = await approvals();
+  expect(after).toMatchObject({ count: 1, attended: 1, items: [{ seq: second.seq }, { seq: deploy!.seq, by: alpha.id, attended: "denied" }] });
+  expect(after!.items[0]!.attended).toBeUndefined();
+  expect((await as("maya", `/api/tasks/${second.seq}/done`, {})).status).toBe(200);
+  expect(await approvals()).toMatchObject({ count: 0, attended: 2, items: [{ seq: second.seq, attended: "approved" }, { seq: deploy!.seq, attended: "denied" }] });
+  // More that wait than are listed push none of them out (Codex #51057).
+  for (let n = 1; n <= 21; n++) await alpha.connection.write({ to: "@@ops" }, `@maya May I go on with part ${n}?`, { wake: [], task: { type: "approval" } });
+  const many = (await approvals())!;
+  expect([many.count, many.attended, many.items.length]).toEqual([21, 2, 22]);
+  expect(many.items.slice(20).map((item) => item.seq)).toEqual([second.seq, deploy!.seq]);
+});
+
 test("a bug renamed or deleted while the Hub waits for the Tasks service's record shows as it is now", async () => {
   const reached = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();

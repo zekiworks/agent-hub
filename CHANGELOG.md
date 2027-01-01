@@ -8,6 +8,9 @@
   Whisper then knows them, in voice messages, dictation and calls. Only you see your list.
 - **Approve right where you are asked.** An approval an agent files for you has **✓ Approve** and **✕ Deny** under it in
   its room too, with one tap, not only in the Inbox.
+- **"While you were away" keeps up with you.** What you attend to changes colour there at once: **✓ You approved this**,
+  **✕ You denied this** or **✓ You answered this**, and no longer counts as waiting. Until now it looked untouched until you
+  loaded the page again. **Comment** beside each opens its message, ready for your reply.
 - **A request for your yes is reviewed first.** When an agent files an approval for you, another agent checks it, and it
   says what came of it: **Review approved by @codex**, or what has to change. Approving stays yours. Who
   checks is set per room, in its settings under Review.

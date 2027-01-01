@@ -41,7 +41,7 @@ import { checklistChanged } from "./checklist";
 import { scheduledChanged, scheduledTaskChanged } from "./scheduled";
 import { openTask, ownTasksChanged, refreshEvidence, refreshInbox, refreshWaiting, taskTapOf } from "./inbox";
 import { sharedFilesChanged } from "./files";
-import { refreshSummary } from "./summary";
+import { refreshSummary, summaryItemsChanged } from "./summary";
 import { publishedChanged, publishedMissed } from "./published";
 import "./bar";
 import "./column";
@@ -443,7 +443,10 @@ function handleFrame(frame: ViewerServerFrame): void {
     }
     case "message":
       receive(frame.message, frame.conversation, frame.actor, frame.where, frame.following);
-      if (frame.message.task) void refreshInbox();
+      if (frame.message.task) {
+        void refreshInbox();
+        summaryItemsChanged();
+      }
       callWords(frame.message);
       bugsChanged(frame.message);
       historyChanged(frame.message);
@@ -462,6 +465,7 @@ function handleFrame(frame: ViewerServerFrame): void {
       // Moved: the room's threads it left or joined, counted again by the Hub (the other room gets a frame of its own).
       if (frame.moved) threadsMoved(frame.conversation.id);
       if (frame.message.ext?.task || frame.message.ext?.[REQUEST_CHECK]) void refreshInbox();
+      if (frame.message.ext?.task) summaryItemsChanged();
       bugsChanged(frame.message);
       historyChanged(frame.message);
       scheduledTaskChanged(frame.message);
@@ -479,6 +483,7 @@ function handleFrame(frame: ViewerServerFrame): void {
       break;
     case "needs":
       void refreshWaiting();
+      summaryItemsChanged();
       break;
     case "summary":
       void refreshSummary();
