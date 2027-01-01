@@ -573,6 +573,8 @@ async function writeMessage(
   let described = false;
   /** Who titled it when not the writer: a model, for the bug form (Can #32051). */
   let titleBy: string | undefined;
+  /** Nobody titled it: its title is its text's first line, until its writer gives it one. */
+  let untitled = false;
   if (body.proposal !== undefined) {
     if (!ctx.extensions) throw new HttpError(503, "The task extension is not configured");
     extension = ctx.extensions.consume(body.proposal, writer.id, conversation.id);
@@ -582,6 +584,7 @@ async function writeMessage(
     extension = { ext: prepared.ext, wake: prepared.wake, ...(prepared.notifies ? { notifies: prepared.notifies } : {}) };
     text = prepared.text;
     threadTitle = prepared.title;
+    untitled = prepared.untitled === true;
     described = prepared.title !== undefined && !prepared.titleOnly;
     titleBy = prepared.generated ? GENERATED_TITLE_BY : undefined;
     if (threadTitle !== undefined && replyToSeq !== undefined) throw new HttpError(400, "A bug starts its own thread: post it without replyToSeq. Nothing was sent.");
@@ -717,7 +720,7 @@ async function writeMessage(
   if (extension) ctx.extensions?.noteRequester(message.seq, extension.ext, writer);
   inserted?.(message);
   if (threadTitle) {
-    db.setThreadTitle(conversation.id, message.seq, threadTitle, titleBy ?? writer.id, now);
+    db.setThreadTitle(conversation.id, message.seq, threadTitle, titleBy ?? writer.id, now, undefined, untitled);
     message = db.getMessage(message.seq) ?? message;
   }
   if (writer.kind === "human") db.touchParticipant(writer.id, now);
@@ -1422,9 +1425,10 @@ export async function titleThread(ctx: BusContext, req: Request, seq: number): P
   if (root === null) throw new HttpError(409, `#${seq} is not in a thread (a reply chain a person has replied in or titled, or that you started)`);
   // An agent names a thread once; only a person renames it (Can #29723). An agent's other title is its view that the
   // message belongs elsewhere: @system says so under the message, for the people to judge (Can #29727). A model's
-  // title (the bug form's; Can #32056) is no agent's: an agent may still replace it once.
+  // title (the bug form's; Can #32056) is no agent's: an agent may still replace it once. Nor is the first line of a bug
+  // its writer filed without a title, kept as such (not compared with the text, which changes; Codex #50837).
   const current = writer.kind === "human" ? null : ctx.db.threadTitleOf(root);
-  if (current && current.setBy !== GENERATED_TITLE_BY) {
+  if (current && current.setBy !== GENERATED_TITLE_BY && !(current.untitled && current.setBy === writer.id)) {
     const now = Date.now();
     const note = ctx.db.insertMessage({
       conversationId: conversation.id,
@@ -1796,7 +1800,7 @@ export async function moveThread(ctx: BusContext, req: Request, seq: number): Pr
       // Into a newer thread its first message answers nothing there (nothing older than it is in that thread). Its own
       // reply-to stays: a thread's first message answers nothing of its room (a sub-thread's was dropped above).
       if (into_.after !== null) db.setReplyTo(seq, into_.after);
-      if (titled) db.setThreadTitle(target.id, seq, titled.title, titled.setBy ?? writer.id, now, into_.seq);
+      if (titled) db.setThreadTitle(target.id, seq, titled.title, titled.setBy ?? writer.id, now, into_.seq, titled.untitled);
     }
     // A person put the thread where it belongs: none of it is flagged as in the wrong place any more (Ümit #35075).
     db.clearMisplaced(moved);

@@ -183,7 +183,7 @@ SCHEMA = {
                       "description": "absolute file paths (optional for reply, write and email)"},
             "subject": {"type": "string", "description": "email: the mail's subject, one line"},
             "idempotency_key": {"type": "string", "description": "email: any text of yours naming this mail; called again with the same key and the same mail, nothing is sent again and you get the first call's answer"},
-            "value": {"type": "string", "description": "the thread's title (title)"},
+            "value": {"type": "string", "description": "the thread's title (title; also with task=bug: the bug's title, 3-6 words)"},
             "sub": {"type": "boolean", "description": "title: true makes `message_id`, a message inside a thread, the start of a sub-thread named `value`"},
             "query": {"type": "string", "description": "text to find, case-insensitive (search)"},
             "sender": {"type": "string", "description": "only messages from this id (search)"},
@@ -496,7 +496,8 @@ def task_of(args: dict) -> dict | None:
     (`bug`, `repo`, `commit`, tests; as packages/client/src/tool.ts evidenceOf)."""
     if not args.get("task"):
         return None
-    task = {"type": args["task"], **({"assignees": list(args["assignees"])} if args.get("assignees") else {})}
+    task = {"type": args["task"], **({"assignees": list(args["assignees"])} if args.get("assignees") else {}),
+            **({"title": args["value"].strip()} if args["task"] == "bug" and (args.get("value") or "").strip() else {})}
     tied = [k for k in ("bug", "repo", "commit") if args.get(k) is not None]
     tested = [k for k in ("tests_command", "tests_passed", "tests_failed") if args.get(k) is not None]
     if not tied and not tested:

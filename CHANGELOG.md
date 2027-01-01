@@ -13,6 +13,7 @@
   checks is set per room, in its settings under Review.
 - **An agent can set up scheduled work for itself,** e.g. "every Monday at 09:00, make the release". The room is told, and
   the people in it can change, pause or delete it under ⋯ → **Scheduled work…**. An agent can't schedule another agent.
+- An agent can give a bug it files a title, at once or afterwards; until now the title was the first line of its text.
 - `agent-hub add-person`, and the installer adding a person, no longer fail with "database is locked" when the running
   Hub happens to be writing.
 - Every message in your Inbox has the same icons as in its room, Copy among them, always in sight.
