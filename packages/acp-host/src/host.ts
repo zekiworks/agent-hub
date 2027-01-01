@@ -8,7 +8,8 @@ import { connect, createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
 import { agentToken } from "../../client/src/connection";
 import { hubHome } from "../../protocol/src/home";
-import { Hosted, type HostedOptions } from "./hosted";
+import { Hosted, type HostedOptions, type Opened } from "./hosted";
+import type { Holder } from "./holder";
 import { HostStore, type HostedAgent } from "./store";
 
 export interface HostPaths {
@@ -30,13 +31,21 @@ export type HostRequest =
   | { op: "pair"; url: string; person: string; key: string }
   | { op: "start"; agent: Pick<HostedAgent, "name" | "person" | "tool" | "command" | "folder" | "path" | "level"> }
   | { op: "stop" | "resume" | "remove"; name: string }
+  /** Hands its conversation to a terminal, whose process is `holder`; `open` in the answer says what to run there. */
+  | { op: "open"; name: string; holder: Holder }
+  /** The process the tool will be has it from now on: it waits for the answer before it becomes the tool. */
+  | { op: "held"; name: string; id: string; holder: Holder }
+  /** That opening is over. */
+  | { op: "back"; name: string; id: string }
   /** After an update: the host starts anew, on the new code, as soon as no agent is at work. */
   | { op: "renew" };
 
 export interface HostState {
+  pid: number;
   url?: string;
   /** The people who allowed this computer to run agents for them. */
   people: string[];
+  open?: Opened;
   agents: Array<{ name: string; phase: string; paused?: string; tool: string; folder: string; person: string; level: string | null }>;
 }
 
@@ -159,7 +168,7 @@ export class Host {
         let name = request.agent.name;
         for (let n = 2; taken.has(name); n++) name = `${request.agent.name}-${n}`;
         if (!this.store.setting(`key.${request.agent.person}`)) throw new Error(`@${request.agent.person} has not allowed this computer to run agents for them`);
-        const agent: HostedAgent = { ...request.agent, name, id: randomUUID(), session: null, paused: null, refused: false, server: `agent-hub-${randomUUID().slice(0, 8)}` };
+        const agent: HostedAgent = { ...request.agent, name, id: randomUUID(), session: null, paused: null, refused: false, holder: null, server: `agent-hub-${randomUUID().slice(0, 8)}` };
         this.store.addAgent(agent);
         this.run(agent);
         break;
@@ -169,6 +178,16 @@ export class Host {
         break;
       case "resume":
         await this.named(request.name).resume();
+        break;
+      case "open": {
+        const open = await this.named(request.name).open(request.holder);
+        return { ...this.state(), open };
+      }
+      case "held":
+        this.named(request.name).held(request.id, request.holder);
+        break;
+      case "back":
+        this.named(request.name).back(request.id);
         break;
       case "remove": {
         const hosted = this.named(request.name);
@@ -221,6 +240,7 @@ export class Host {
 
   private state(): HostState {
     return {
+      pid: process.pid,
       url: this.store.setting("url"),
       people: this.store.settingsLike("key.").map((name) => name.slice(4)),
       agents: [...this.agents.values()].map((hosted) => ({ ...hosted.state, tool: hosted.agent.tool, folder: hosted.agent.folder, person: hosted.agent.person, level: hosted.agent.level })),

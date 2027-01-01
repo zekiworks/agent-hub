@@ -233,13 +233,13 @@ export function stopButton(agentId: string, note: HTMLElement): HTMLButtonElemen
 
 export const mayStop = (agent: Participant): boolean => agent.hosted !== undefined && (agent.hosted.person === state.me || state.roles.includes("admin"));
 
-const HOLDS: Record<string, string> = { asks: "waits for a yes", stopping: "stopping", interrupted: "was cut off and waits for a decision", paused: "paused" };
+const HOLDS: Record<string, string> = { asks: "waits for a yes", stopping: "stopping", interrupted: "was cut off and waits for a decision", paused: "paused", terminal: "open in a terminal; messages wait" };
 
 /** What holds `agent` up, in words, or undefined. */
 export function holdText(agent: Participant): string | undefined {
   const hold = agent.online ? agent.status?.hold : undefined;
   if (!hold) return undefined;
-  return agent.hosted && hold !== "stopping" ? `${HOLDS[hold]} (@${agent.hosted.person})` : HOLDS[hold];
+  return agent.hosted && hold !== "stopping" && hold !== "terminal" ? `${HOLDS[hold]} (@${agent.hosted.person})` : HOLDS[hold];
 }
 
 // ---- A computer that asks ----

@@ -5,6 +5,8 @@ import { afterAll, beforeAll, expect } from "bun:test";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { Page } from "playwright-core";
+import { holderOf } from "../../packages/acp-host/src/holder";
+import { ask } from "../../packages/acp-host/src/host";
 import { TestHost, until } from "../support/acp";
 import { browserTest, closeBrowser, openSite } from "../support/browser";
 import { post, startHub, type TestHub } from "../support/hub";
@@ -126,6 +128,14 @@ browserTest("her agent's last words, a turn cut off, and Stop on its page", asyn
     await shot(page, "live");
     await page.getByRole("button", { name: "■ Stop its turn" }).click({ timeout: 5000 });
     await host.phase("shop", "idle");
+    // Its conversation opened in a terminal: her list and its page say that messages wait.
+    const terminal = Bun.spawn(["sleep", "60"]);
+    await ask(host.paths, { op: "open", name: "shop", holder: holderOf(terminal.pid) });
+    const waits = page.getByText("open in a terminal; messages wait");
+    await until("list and page", async () => (await waits.count()) === 2);
+    await shot(page, "terminal");
+    terminal.kill();
+    await until("neither", async () => (await waits.count()) === 0);
     expect(errors).toEqual([]);
   } finally {
     await context.close();

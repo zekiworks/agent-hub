@@ -12,6 +12,7 @@ import { StatusTracker } from "../../client/src/status";
 import { BusTool, deliveryText, TOOL_NAME, toolDescription, toolInputSchema, type MessageBusToolParams } from "../../client/src/tool";
 import type { AgentStatus, HostedCardKind, HostedDetail, HostedOption, HostedOrder } from "../../protocol/src/types";
 import { AcpError, AcpTool, AUTH_REQUIRED, type McpServer, type ToolCall, type ToolLevel, type ToolQuestion } from "./acp";
+import { isAlive, type Holder, type Opening } from "./holder";
 import type { HostedAgent, HostStore, Turn } from "./store";
 import { TOOLS, type HostedTool } from "./tools";
 
@@ -37,6 +38,8 @@ type Phase =
   /** A turn was cut off: its person is asked how it goes on. */
   | "interrupted"
   | "paused"
+  /** Its conversation is open in a terminal (`holder`): messages wait. */
+  | "in a terminal"
   | "closed";
 
 export interface HostedOptions {
@@ -48,6 +51,17 @@ export interface HostedOptions {
   stopMs?: number;
   restartMs?: number;
   admitMs?: number;
+  holderMs?: number;
+}
+
+/** What a terminal runs for the conversation handed to it. */
+export interface Opened {
+  /** Of this opening: the command names it from then on. */
+  id: string;
+  name: string;
+  tool: string;
+  command: string[];
+  folder: string;
 }
 
 /** A call in a line, for the list of what a turn did. */
@@ -190,14 +204,101 @@ export class Hosted {
       // A question of a tool that is gone: an old yes counts for nothing new. "Paused" is said anew if it still is.
       if (card.kind === "permission" || card.kind === "paused") this.store.closeCard(this.agent.id, card.id, "void");
     }
+    if (this.inTerminal) this.watchHolder();
+    else this.setHolder(null);
     if (this.agent.paused) return this.pause(this.agent.paused);
+    if (this.agent.holder) return this.leaveTo();
     await this.startTool();
+  }
+
+  // ---- In a terminal ----
+
+  private holderWatch?: Timer;
+  private leaving: Promise<void> = Promise.resolve();
+
+  /** One controller at a time: while a terminal has the conversation, Agent Hub's tool never does. */
+  private get inTerminal(): boolean {
+    return this.agent.holder !== null && isAlive(this.agent.holder);
+  }
+
+  private notInTerminal(): void {
+    if (this.inTerminal) throw new Error(`@${this.state.name} is open in a terminal (process ${this.agent.holder!.pid}). Close it there first.`);
+  }
+
+  private setHolder(holder: Opening | null): void {
+    if (holder === this.agent.holder) return;
+    this.agent.holder = holder;
+    this.store.setHolder(this.agent.id, holder);
+  }
+
+  /** `acp open`: lets go of the conversation, for `holder` to have; only between turns. */
+  async open(holder: Holder): Promise<Opened> {
+    this.notInTerminal();
+    const { agent } = this;
+    const why: Partial<Record<Phase, string>> = {
+      starting: "It is still starting. Try again in a moment.",
+      turn: "It is at work. Wait until it is idle, or stop its turn on the website.",
+      interrupted: `Its last turn was cut off, and @${agent.person} has not said on the website how it goes on.`,
+      paused: `It is paused: ${agent.paused}`,
+    };
+    if (this.phase !== "idle") throw new Error(why[this.phase] ?? "It is not idle.");
+    if (!agent.session || !this.store.hadTurns(agent.id)) throw new Error("It has no conversation yet: write to it first.");
+    // Written down first: a host that starts anew in between leaves it alone.
+    const id = randomUUID();
+    this.setHolder({ ...holder, id });
+    this.leaveTo();
+    this.watchHolder();
+    await (this.leaving = this.endTool());
+    return { id, name: this.state.name, tool: this.kind.name, command: [agent.command[0]!, ...this.kind.open(agent.session)], folder: agent.folder };
+  }
+
+  /** Refused, the process that was to become the tool ends: nothing opens that the host does not know of. */
+  held(id: string, holder: Holder): void {
+    this.sameOpening(id);
+    this.setHolder({ ...holder, id });
+  }
+
+  /** The command says that the tool it opened ended. */
+  back(id: string): void {
+    this.sameOpening(id);
+    this.takeBack();
+  }
+
+  private sameOpening(id: string): void {
+    if (this.agent.holder?.id !== id) throw new Error(`@${this.state.name} is not open from there any more`);
+  }
+
+  /** Takes the conversation up again, with the messages that waited. */
+  private takeBack(): void {
+    clearInterval(this.holderWatch);
+    if (!this.agent.holder) return;
+    this.setHolder(null);
+    this.log("back from the terminal");
+    this.crashes = [];
+    // The tool it had before may still be ending, when the terminal is gone at once.
+    void this.leaving.then(() => {
+      if (this.phase === "in a terminal") return this.startTool();
+    });
+  }
+
+  private leaveTo(): void {
+    this.phase = "in a terminal";
+    this.log(`open in a terminal, process ${this.agent.holder!.pid}`);
+    this.status.setIdle();
+  }
+
+  /** Also when the command that opened it was killed, or this host started anew: the end of the process says it. */
+  private watchHolder(): void {
+    clearInterval(this.holderWatch);
+    this.holderWatch = setInterval(() => {
+      if (!this.inTerminal) this.takeBack();
+    }, this.options.holderMs ?? 2000);
   }
 
   /** Its status with what holds it up, which only the host knows. */
   private readonly reporter = {
     reportStatus: (status: AgentStatus): void => {
-      const hold = this.stopping ? "stopping" : this.asks.size > 0 ? "asks" : this.phase === "interrupted" || this.phase === "paused" ? this.phase : undefined;
+      const hold = this.stopping ? "stopping" : this.asks.size > 0 ? "asks" : this.phase === "interrupted" || this.phase === "paused" ? this.phase : this.phase === "in a terminal" ? "terminal" : undefined;
       this.connection.reportStatus({ ...status, ...(hold ? { hold } : {}) });
     },
   };
@@ -306,6 +407,7 @@ export class Hosted {
 
   /** `acp stop`: at the computer, by hand. */
   async halt(): Promise<void> {
+    this.notInTerminal();
     if (this.phase === "paused" || this.phase === "closed") return;
     const open = this.turn;
     this.pause("Stopped at the computer.");
@@ -333,7 +435,7 @@ export class Hosted {
     if (!this.agent.refused && !this.connection.connected) return;
     if (!this.connection.connected) {
       const settled = new Promise<void>((resolve) => (this.settled = resolve));
-      if (this.shut !== undefined) this.connection.retry();
+      this.connection.retry();
       const inTime = await Promise.race([settled.then(() => true), Bun.sleep(this.options.admitMs ?? 10_000).then(() => false)]);
       this.settled = undefined;
       if (this.shut !== undefined) throw new Error(`The Hub still doesn't let it in: ${this.shut}. Remove this agent (agent-hub acp remove), or free its name on the Hub.`);
@@ -352,6 +454,7 @@ export class Hosted {
   }
 
   async resume(): Promise<void> {
+    this.notInTerminal();
     if (this.phase !== "paused") return;
     await this.admission();
     if (this.phase !== "paused") return;
@@ -368,6 +471,7 @@ export class Hosted {
     this.phase = "closed";
     clearTimeout(this.restart);
     clearTimeout(this.reportTimer);
+    clearInterval(this.holderWatch);
     this.status.detach();
     this.live.dispose();
     this.endAsks();
@@ -656,6 +760,7 @@ export class Hosted {
 
   /** Takes it off the Hub for good. */
   async remove(): Promise<void> {
+    this.notInTerminal();
     await this.connection.hosted("leave", {}).catch((error: Error) => this.log(`it left without telling the Hub: ${error.message}`));
     await this.close();
     this.store.removeAgent(this.agent.id);

@@ -184,10 +184,12 @@ export class BusConnection {
     this.socket = null;
   }
 
-  /** Tries again after the Hub refused it for good (`onRefused`): what was wrong may be put right since. */
+  /** Tries now, not when its turn comes; also after the Hub refused it for good (`onRefused`), which may be put right since. */
   retry(): void {
     this.closed = false;
-    this.connect();
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
+    if (!this.socket) this.connect();
   }
 
   /**

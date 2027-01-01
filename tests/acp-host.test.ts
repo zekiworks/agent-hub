@@ -6,6 +6,7 @@ import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { HOSTED_NOTE, type HostedCard, type HostedOverview, type Message, type Participant } from "@agent-bus/protocol";
+import { holderOf, isAlive } from "../packages/acp-host/src/holder";
 import { ask } from "../packages/acp-host/src/host";
 import { TestHost, until } from "./support/acp";
 import { post, startHub, type TestHub } from "./support/hub";
@@ -608,6 +609,48 @@ test("on a Hub that does not know this computer's key it does not work on with n
   await host.pair(hub, "umit");
   await ask(host.paths, { op: "resume", name: "shop" });
   await phase("idle");
+});
+
+test("open in a terminal it is not Agent Hub's: messages wait, also over a restart of the host, until that process ends", async () => {
+  const terminal = Bun.spawn(["sleep", "60"]);
+  const holder = holderOf(terminal.pid);
+  const open = (of = holder) => ask(host.paths, { op: "open", name: "shop", holder: of });
+  // Nothing to show yet, or in the middle of something: refused, and nothing is changed.
+  await expect(open()).rejects.toThrow("no conversation yet");
+  await write("do: run echo hi");
+  const question = await card("permission");
+  await expect(open()).rejects.toThrow("It is at work");
+  await choose(question.id, "approve_once");
+  await phase("idle");
+  const session = new Database(host.paths.db, { readonly: true }).query<{ session: string }, []>("SELECT session FROM agents").get()!.session;
+
+  const { open: opened } = await open();
+  expect(opened).toEqual({ id: expect.any(String), name: "shop", tool: "Kimi Code", command: [process.execPath, "--session", session], folder: path.join(host.dir, "folder-shop") });
+  await until("its row", async () => (await agentOf())?.status?.hold === "terminal");
+  const before = prompts().length;
+  const asked = await write("do: reply back again");
+  await host.stop();
+  await host.start();
+  await phase("in a terminal");
+  await Bun.sleep(200);
+  expect(prompts()).toHaveLength(before);
+  for (const op of ["stop", "resume", "remove"] as const) await expect(ask(host.paths, { op, name: "shop" })).rejects.toThrow("@shop is open in a terminal");
+  await expect(open(holderOf(process.pid))).rejects.toThrow("is open in a terminal");
+
+  // Another opening's word counts for nothing, nor does one that is over (Codex #50987).
+  for (const late of [{ op: "back", id: "earlier" }, { op: "held", id: "earlier", holder: holderOf(process.pid) }] as const) await expect(ask(host.paths, { ...late, name: "shop" })).rejects.toThrow("not open from there any more");
+  await phase("in a terminal");
+  terminal.kill();
+  await replyTo(asked.seq, "back again");
+  await expect(ask(host.paths, { op: "held", name: "shop", id: opened!.id, holder: holderOf(process.pid) })).rejects.toThrow("not open from there any more");
+  expect(prompts()).toHaveLength(before + 1);
+  expect(logged().filter((line) => line.startsWith("resume ")).at(-1)).toContain(session);
+  await until("its row free", async () => (await agentOf())?.status?.hold === undefined);
+});
+
+test("a number used again is not the process that had it", () => {
+  const mine = holderOf(process.pid);
+  expect([isAlive(mine), isAlive({ ...mine, began: "1" }), isAlive(holderOf(2 ** 22 + 1))]).toEqual([true, false, false]);
 });
 
 test("stopped at the computer it runs nothing; removed, it leaves the Hub with all its cards", async () => {

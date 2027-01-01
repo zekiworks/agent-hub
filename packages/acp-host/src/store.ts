@@ -4,6 +4,7 @@
 // and a turn without an end may have been done in part.
 import { Database } from "bun:sqlite";
 import type { HostedCardKind } from "../../protocol/src/types";
+import type { Opening } from "./holder";
 import type { Delivery } from "../../client/src/connection";
 
 export interface HostedAgent {
@@ -24,6 +25,8 @@ export interface HostedAgent {
   paused: string | null;
   /** The Hub refused it: it runs nothing more before the Hub took it again. */
   refused: boolean;
+  /** What has its conversation open in a terminal (`agent-hub acp open`): until that ends, it is not Agent Hub's. */
+  holder: Opening | null;
 }
 
 export interface Turn {
@@ -74,11 +77,12 @@ CREATE TABLE IF NOT EXISTS reports (
 );`;
 
 /** Columns of agents that came later: a computer that ran agents before gets them, too (Codex #50968). */
-const ADDED = { refused: "INTEGER NOT NULL DEFAULT 0" };
+const ADDED = { refused: "INTEGER NOT NULL DEFAULT 0", holder: "TEXT" };
 
-interface AgentRow extends Omit<HostedAgent, "command" | "refused"> {
+interface AgentRow extends Omit<HostedAgent, "command" | "refused" | "holder"> {
   command: string;
   refused: number;
+  holder: string | null;
 }
 
 export class HostStore {
@@ -115,9 +119,9 @@ export class HostStore {
 
   agents(): HostedAgent[] {
     return this.db
-      .query<AgentRow, []>("SELECT id, name, person, tool, command, folder, path, level, session, server, paused, refused FROM agents ORDER BY created_at")
+      .query<AgentRow, []>("SELECT id, name, person, tool, command, folder, path, level, session, server, paused, refused, holder FROM agents ORDER BY created_at")
       .all()
-      .map((row) => ({ ...row, command: JSON.parse(row.command) as string[], refused: row.refused === 1 }));
+      .map((row) => ({ ...row, command: JSON.parse(row.command) as string[], refused: row.refused === 1, holder: row.holder === null ? null : (JSON.parse(row.holder) as Opening) }));
   }
 
   addAgent(a: HostedAgent): void {
@@ -151,6 +155,14 @@ export class HostStore {
 
   setRefused(agent: string, refused: boolean): void {
     this.db.query("UPDATE agents SET refused = ?2 WHERE id = ?1").run(agent, refused ? 1 : 0);
+  }
+
+  setHolder(agent: string, holder: Opening | null): void {
+    this.db.query("UPDATE agents SET holder = ?2 WHERE id = ?1").run(agent, holder && JSON.stringify(holder));
+  }
+
+  hadTurns(agent: string): boolean {
+    return this.db.query("SELECT 1 FROM turns WHERE agent = ?1 LIMIT 1").get(agent) !== null;
   }
 
   /** Keeps a message that reached `agent`; one it has already (sent again after a lost answer) changes nothing. */

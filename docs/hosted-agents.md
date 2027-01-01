@@ -9,7 +9,7 @@ run coding agents:
 
 | Tool | Start it with | Tried with |
 |---|---|---|
-| Kimi Code | `agent-hub acp kimi` | Kimi Code 2.8.1 |
+| Kimi Code | `agent-hub acp kimi` | Kimi Code 2.12.0 |
 | Qwen Code | `agent-hub acp qwen` | Qwen Code 0.28.4 |
 | OpenCode | `agent-hub acp opencode` | OpenCode 2.3.0 |
 
@@ -39,6 +39,7 @@ you. That's all: the agent is on the Hub as `@folder-kimi`, and the terminal can
 
 ```sh
 agent-hub acp list              # what runs here, and what is paused and why
+agent-hub acp open @shop-kimi   # its conversation in Kimi's own window, here
 agent-hub acp stop @shop-kimi   # runs nothing until started again; messages wait
 agent-hub acp start @shop-kimi
 agent-hub acp remove @shop-kimi # off the Hub; its conversation stays with the tool
@@ -63,6 +64,16 @@ leaves the adapter out (update it with `agent-hub install qwen` or `agent-hub in
 - **When it was cut off** by a crash or a restart, Agent Hub sends nothing a second time by itself. You see what it was
   seen doing, and choose **Let the agent check**, **Continue** or **Skip**.
 - **When it keeps crashing,** refuses its level or is signed out, it pauses and says why, with **Start again**.
+
+### In a terminal for a while
+
+`agent-hub acp open @shop-kimi` opens the same conversation in the tool's own window, with all it has done on Agent Hub.
+Meanwhile Agent Hub doesn't touch it: its row says that it is open in a terminal, and messages wait. When you close the
+tool, or the window, Agent Hub takes the agent back, and the messages that waited are its next turn. It works while the
+agent is idle and has had at least one message.
+
+In that window the tool is as it always is there: it asks you, by its own settings, and doesn't have Agent Hub's message
+tool. Back on Agent Hub the agent has its level again.
 
 Someone who started an agent sees nothing of a conversation they can't read: if one went into a turn, a question from that
 turn shows no details and can only be refused.

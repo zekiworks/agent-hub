@@ -16,7 +16,7 @@ export class TestHost {
   private host?: Host;
 
   async start(): Promise<void> {
-    this.host = new Host(this.paths, { log: () => {}, token: this.token, restartMs: 10, stopMs: 400, admitMs: 1500 });
+    this.host = new Host(this.paths, { log: () => {}, token: this.token, restartMs: 10, stopMs: 400, admitMs: 1500, holderMs: 30 });
     await this.host.start();
   }
 

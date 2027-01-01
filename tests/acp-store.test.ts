@@ -19,7 +19,7 @@ test("a store from before keeps its agents, with their conversation and pause, e
   old.close();
   for (const refused of [false, true]) {
     const store = new HostStore(file);
-    expect(store.agents()).toMatchObject([{ id: "a", command: ["kimi", "acp"], session: "session_1", paused: "Stopped at the computer.", refused }]);
+    expect(store.agents()).toMatchObject([{ id: "a", command: ["kimi", "acp"], session: "session_1", paused: "Stopped at the computer.", refused, holder: null }]);
     store.setRefused("a", true);
     store.close();
   }

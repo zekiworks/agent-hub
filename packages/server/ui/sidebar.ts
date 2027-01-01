@@ -668,7 +668,7 @@ function renderAgentList(): void {
     // is on the agent's page.
     const busy = agent.online && agent.status?.state === "busy";
     // Online without a status (Hermes reports none yet): a green ring, not the full green of "idle" (Can, 15 Nov).
-    const unknown = agent.online && (!agent.status || agent.status.hold === "paused" || agent.status.hold === "interrupted");
+    const unknown = agent.online && (!agent.status || ["paused", "interrupted", "terminal"].includes(agent.status.hold ?? ""));
     const dot = h("span", `dot ${busy ? "dot-busy" : unknown ? "dot-unknown" : agent.online ? "dot-on" : "dot-off"}`);
     const text = h("span", "side-item-text");
     const displayName = agent.settings.displayName || agent.id;

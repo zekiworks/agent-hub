@@ -38,7 +38,7 @@ function parseStatus(raw: unknown): AgentStatus | undefined {
   if (typeof tool === "string" && tool.length > 0) status.tool = tool.slice(0, 64);
   if (typeof toolSince === "number" && Number.isFinite(toolSince)) status.toolSince = toolSince;
   if (typeof activity === "string" && activity.length > 0) status.activity = activity.slice(0, 200);
-  if (raw.hold === "asks" || raw.hold === "stopping" || raw.hold === "interrupted" || raw.hold === "paused") status.hold = raw.hold;
+  if (raw.hold === "asks" || raw.hold === "stopping" || raw.hold === "interrupted" || raw.hold === "paused" || raw.hold === "terminal") status.hold = raw.hold;
   return status;
 }
 

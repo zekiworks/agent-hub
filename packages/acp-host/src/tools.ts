@@ -7,6 +7,8 @@ export interface HostedTool {
   name: string;
   /** Its program on the PATH, and the arguments that make it speak the protocol. */
   command: string[];
+  /** The arguments that open the conversation `session` in its own window, in the folder it is of. */
+  open: (session: string) => string[];
   tried: string;
   signIn: string;
   /** For a tool without levels: what it does without asking, and where that is set. Confirmed once at the start. */
@@ -24,7 +26,8 @@ export const TOOLS: Record<string, HostedTool> = {
   kimi: {
     name: "Kimi Code",
     command: ["kimi", "acp"],
-    tried: "2.8.1",
+    open: (session) => ["--session", session],
+    tried: "2.12.0",
     signIn: "kimi login",
     // 2.8 says that "yolo" approves everything, 2.12 that "auto" does.
     asksNobody: ["auto", "yolo"],
@@ -33,6 +36,7 @@ export const TOOLS: Record<string, HostedTool> = {
   qwen: {
     name: "Qwen Code",
     command: ["qwen", "--acp"],
+    open: (session) => ["--resume", session],
     tried: "0.28.4",
     signIn: "qwen",
     asksNobody: ["yolo"],
@@ -41,6 +45,7 @@ export const TOOLS: Record<string, HostedTool> = {
   opencode: {
     name: "OpenCode",
     command: ["opencode", "acp"],
+    open: (session) => ["--session", session],
     tried: "2.3.0",
     signIn: "opencode auth login",
     unasked: 'OpenCode has no levels. Unless its settings say "ask" ("permission" in opencode.json), it changes files and runs commands without asking anybody, also when somebody else writes to it.',

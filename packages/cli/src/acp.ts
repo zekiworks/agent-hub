@@ -4,9 +4,11 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import path from "node:path";
+import type { Writable } from "node:stream";
 import { createInterface } from "node:readline/promises";
 import { AcpError, AcpTool, AUTH_REQUIRED, type ToolLevel } from "../../acp-host/src/acp";
 import { ask, hostPaths, SERVICE_VAR, type HostState } from "../../acp-host/src/host";
+import { holderOf } from "../../acp-host/src/holder";
 import { TOOLS, type HostedTool } from "../../acp-host/src/tools";
 import { agentToken } from "../../client/src/connection";
 import { envBusUrl, realFolder } from "../../client/src/runtime";
@@ -14,6 +16,7 @@ import { slugifyId } from "../../protocol/src/address";
 
 export const ACP_USAGE = `Usage: agent-hub acp TOOL [--level LEVEL] [--name NAME] [--for PERSON] [--yes] [--url http://HUB:7800]
        agent-hub acp list
+       agent-hub acp open @AGENT
        agent-hub acp stop|start|remove @AGENT
 TOOL is one of ${Object.keys(TOOLS).join(", ")}. It runs in this folder, in Agent Hub: close the terminal and it stays.`;
 
@@ -40,12 +43,17 @@ export async function runAcp(args: string[]): Promise<number> {
     const [name, ...more] = rest;
     if (!name || more.length > 0) throw new Error(`Name the agent: agent-hub acp ${what} @agent`);
     const state = await ask(paths, { op: what === "start" ? "resume" : what, name }).catch((error: NodeJS.ErrnoException) => {
-      throw error.code === "ENOENT" || error.code === "ECONNREFUSED" ? new Error("nothing runs in Agent Hub on this computer") : error;
+      throw noHost(error);
     });
     const now = state.agents.find((a) => a.name === name.replace(/^@/, "").toLowerCase());
     if (what === "start" && now?.paused) throw new Error(`${name} could not start. ${now.paused}`);
     say({ stop: `${name} is stopped. Messages wait for it: agent-hub acp start ${name}`, start: `${name} runs again.`, remove: `${name} is gone from Agent Hub. Its conversation is still with the tool.` }[what]);
     return 0;
+  }
+  if (what === "open") {
+    const [name, ...more] = rest;
+    if (!name || more.length > 0) throw new Error("Name the agent: agent-hub acp open @agent");
+    return openAgent(name);
   }
   const tool = TOOLS[what];
   if (!tool) throw new Error(`Agent Hub can't run "${what}" itself. It can run: ${Object.keys(TOOLS).join(", ")}`);
@@ -66,6 +74,39 @@ export async function runAcp(args: string[]): Promise<number> {
   }
   return startAgent(what, tool, opts);
 }
+
+/** Its conversation in the tool's own window, here; Agent Hub has it back when that is closed. */
+async function openAgent(given: string): Promise<number> {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error("It opens in a terminal: run this command in one.");
+  const paths = hostPaths();
+  const state = await ask(paths, { op: "open", name: given, holder: holderOf(process.pid) }).catch((error: NodeJS.ErrnoException) => {
+    throw noHost(error);
+  });
+  const { id, name, tool, command, folder } = state.open!;
+  say(`${tool} opens with @${name}'s conversation. Messages wait for it until you close ${tool}.`);
+  process.on("SIGINT", () => {}); // The keys are the tool's.
+  // The process is there first and becomes the tool only once the host has written down that it has the conversation: if
+  // this command ends before that, or the host does not answer, nothing opens (Codex #50987).
+  const child = spawn("/bin/sh", ["-c", 'read -r go <&3 || exit 1; exec 3<&-; exec "$@"', "sh", ...command], { cwd: folder, stdio: ["inherit", "inherit", "inherit", "pipe"], env: { ...process.env, AGENT_HUB_HOSTED: "1" } });
+  const gate = child.stdio[3] as Writable;
+  gate.on("error", () => {}); // It ended first: "exit" says so.
+  // The window is closed. A tool that goes on without one (Qwen Code 0.28.4 does) would keep the agent for good.
+  process.on("SIGHUP", () => {
+    setTimeout(() => child.kill("SIGTERM"), 2000);
+    setTimeout(() => child.kill("SIGKILL"), 7000);
+  });
+  const ended = new Promise<number | Error>((resolve) => child.once("error", resolve).once("exit", (code) => resolve(code ?? 1)));
+  const unheld = child.pid === undefined ? undefined : await ask(paths, { op: "held", name, id, holder: holderOf(child.pid) }).then(() => undefined, noHost);
+  if (unheld) gate.end();
+  else gate.end("go\n");
+  const end = await ended;
+  const back = await ask(paths, { op: "back", name, id }).then(() => true, () => false);
+  say(back ? `@${name} is back in Agent Hub.` : `Agent Hub takes @${name} back by itself.`);
+  if (unheld || end instanceof Error) throw new Error(`${tool} was not opened: ${(unheld ?? (end as Error)).message}`);
+  return end;
+}
+
+const noHost = (error: NodeJS.ErrnoException): Error => (error.code === "ENOENT" || error.code === "ECONNREFUSED" ? new Error("nothing runs in Agent Hub on this computer") : error);
 
 async function startAgent(id: string, tool: HostedTool, opts: { level?: string; name?: string; person?: string; yes?: boolean; url?: string }): Promise<number> {
   const program = Bun.which(tool.command[0]!);

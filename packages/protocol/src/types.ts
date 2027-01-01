@@ -190,7 +190,7 @@ export interface AgentStatus {
   hold?: HostedHold;
 }
 
-export type HostedHold = "asks" | "stopping" | "interrupted" | "paused";
+export type HostedHold = "asks" | "stopping" | "interrupted" | "paused" | "terminal";
 
 /**
  * An agent that runs in Agent Hub itself, not in a terminal (packages/acp-host; Can #50755): the Hub tells it to stop
