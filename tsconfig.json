@@ -25,6 +25,7 @@
     "packages/ask-ext/eval/**/*.ts",
     "packages/status-ext/src/**/*.ts",
     "packages/mail-ext/src/**/*.ts",
+    "packages/acp-host/src/**/*.ts",
     "packages/universal-mcp/src/**/*.ts",
     "packages/universal-mcp/scripts/**/*.ts",
     "scripts/**/*.ts",

@@ -2217,6 +2217,55 @@ button:disabled {
 .msg-check-changes > strong {
   color: var(--danger);
 }
+/* What an agent that runs in Agent Hub waits for (hosted.ts; Can #50755): its person's card, under the message that led
+   to it and in the Inbox. */
+.hosted-box {
+  margin-top: 8px;
+}
+.hosted-card {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warning);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.hosted-finished {
+  border-left-color: var(--border);
+}
+.hosted-head,
+.hosted-line {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.hosted-line {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.hosted-line > strong {
+  color: var(--warning);
+}
+.hosted-card .task-command {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.hosted-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.hosted-folder {
+  overflow-wrap: anywhere;
+}
+.hosted-no {
+  color: var(--danger);
+}
+/* Apart from the answers: it ends the turn. */
+.hosted-card .hosted-stop {
+  margin-left: auto;
+}
 /* ✓ Approve and ✕ Deny under an approval filed for me (approvalButtons, inbox.ts; Ümit #49552). */
 .msg-decide {
   display: flex;
@@ -3309,8 +3358,9 @@ button:disabled {
   letter-spacing: 0;
 }
 
-/* + Room, + Project, + Group (Ümit #18850, #18852: small purple text that did nothing visible when tapped): an outlined
+/* + Agent, + Room, + Project, + Group (Ümit #18850, #18852: small purple text that did nothing visible when tapped): an outlined
    pill that lights up while pressed; on a phone, larger to read and hit. */
+#new-agent-btn,
 #new-room-btn,
 #new-project-btn,
 #new-group-btn {
@@ -3321,20 +3371,24 @@ button:disabled {
   line-height: 18px;
   transition: background-color 120ms ease;
 }
+#new-agent-btn:hover,
 #new-room-btn:hover,
 #new-project-btn:hover,
 #new-group-btn:hover {
   text-decoration: none;
 }
+#new-agent-btn:hover,
 #new-room-btn:hover,
 #new-project-btn:hover,
 #new-group-btn:hover,
+#new-agent-btn:active,
 #new-room-btn:active,
 #new-project-btn:active,
 #new-group-btn:active {
   background: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 @media (max-width: 640px) {
+  #new-agent-btn,
   #new-room-btn,
   #new-project-btn,
   #new-group-btn {

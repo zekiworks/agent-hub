@@ -50,6 +50,8 @@ const ID_COLUMNS: Array<[table: string, column: string]> = [
   ["scheduled_tasks", "assignee"],
   ["scheduled_tasks", "owner"],
   ["scheduled_own_runs", "agent"],
+  ["hosted_agents", "agent"],
+  ["hosted_cards", "agent"],
   // Its welfare pings (Can #35868): a slot it was pinged in under its old id does not wake it again under its new one.
   ["welfare_pings", "agent"],
   // Its delayed turns (Can #36486) are still owed to it, and what it wrote still held for others.

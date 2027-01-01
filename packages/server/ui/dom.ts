@@ -98,6 +98,7 @@ export const dom = {
   groupHeading: el<HTMLHeadingElement>("group-heading"),
   groupOpen: el<HTMLButtonElement>("group-open"),
   newRoomBtn: el<HTMLButtonElement>("new-room-btn"),
+  newAgentBtn: el<HTMLButtonElement>("new-agent-btn"),
   roomFields: el<HTMLDivElement>("room-fields"),
   roomName: el<HTMLInputElement>("room-name"),
   roomAddress: el<HTMLParagraphElement>("room-address"),

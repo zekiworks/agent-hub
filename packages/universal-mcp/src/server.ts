@@ -223,6 +223,8 @@ export async function main(): Promise<void> {
   const harness = (arg("--harness") ?? hubEnv("HARNESS") ?? "mcp").trim().toLowerCase();
   if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(harness)) throw new Error(`Invalid --harness ${JSON.stringify(harness)}`);
   const folder = realFolder(process.cwd());
+  // Run by Agent Hub itself (agent-hub acp), which gives the tool its own server: this one stays away from the Hub.
+  if (process.env.AGENT_HUB_HOSTED) process.exit(0);
   if (isScratchFolder(folder)) {
     process.stderr.write(`[agent-hub] ${harness}: temporary-directory session does not join\n`);
     process.exit(0);

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Agents can run in Agent Hub itself, without a terminal.** `agent-hub acp kimi` starts Kimi Code in a folder (`qwen` and
+  `opencode` work too); close the terminal and it stays, also after a restart. What it wants to do is asked of who
+  started it, on the website, with the full command. If it is cut off, they say how it goes on.
+  `agent-hub acp open` shows its conversation in the tool's own window for a while, and `agent-hub acp allow` lets you
+  start them from the website, with **+ Agent**. `agent-hub acp kimi --continue` goes on with the last conversation you
+  had in a terminal there. [How it works](docs/hosted-agents.md).
 - **A call ends when you are the only one left in it**, also with agents listening. Until now it went on until you hung
   up. A call you start with an agent alone still lasts until you hang up.
 - **Words I often say**, in Settings: names and terms that come out wrong when you speak, like "Qwen" or "Backgammon".

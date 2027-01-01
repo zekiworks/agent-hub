@@ -37,6 +37,8 @@ async function hookInput(): Promise<unknown> {
 }
 
 async function main(): Promise<void> {
+  // Run by Agent Hub itself (agent-hub acp): its messages come as prompts.
+  if (process.env.AGENT_HUB_HOSTED) return;
   // Which session this Qwen process runs now, for Live (qwen-live.ts): its bridge reads it.
   if (harness === "qwen") recordSession(await hookInput());
   const folder = realFolder(process.cwd());

@@ -32,6 +32,7 @@ test("agent-bus up: this machine's resumable agents, each in its folder, once; t
     agent("gone"), // folder deleted
     agent("agent-hub@bariton", { harness: "opencode" }),
     agent("mac-agent", { host: "macbook-pro-2.home" }), // other machine: not listed at all
+    agent("hosted", { harness: "kimi", path: undefined, hosted: { person: "can", tool: "Kimi Code" } }), // agent-hub acp
     agent("grading", { harness: "hermes", path: undefined, host: "bariton" }),
     { id: "can", kind: "human", online: false, connections: 0, lastSeenAt: NOW, settings: {} },
   ];
@@ -53,6 +54,7 @@ test("agent-bus up: this machine's resumable agents, each in its folder, once; t
     gone: "/home/x/code/gone is missing",
     grading: "no folder",
     hilde: "already has a window in its folder",
+    hosted: "runs in Agent Hub, which brings it back by itself (agent-hub acp list)",
     "old-test": "closed on purpose 30 days ago",
   });
 });

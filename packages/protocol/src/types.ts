@@ -144,6 +144,8 @@ export interface Participant {
   settings: AgentSettings;
   /** Agents: what the harness reports about itself, while connected (omp only today). */
   status?: AgentStatus;
+  /** Agents that run in Agent Hub itself, not in a terminal (packages/acp-host). */
+  hosted?: HostedAgentInfo;
   /** Agents: messages delivered to its session but not yet seen by its model. */
   waiting?: number;
   /**
@@ -181,8 +183,121 @@ export interface AgentStatus {
   toolSince?: number;
   /** The agent's one-line intent for its latest tool call (omp shows it as "⎋ …"). */
   activity?: string;
+  /**
+   * An agent that runs in Agent Hub: `asks`, its tool waits for its person's yes; `stopping`, told to stop, not ended
+   * yet; `interrupted`, its turn was cut off and its person says how it goes on; `paused`, it runs nothing.
+   */
+  hold?: HostedHold;
 }
 
+export type HostedHold = "asks" | "stopping" | "interrupted" | "paused" | "terminal";
+
+/**
+ * An agent that runs in Agent Hub itself, not in a terminal (packages/acp-host; Can #50755): the Hub tells it to stop
+ * its turn, or which option of a card its person chose.
+ */
+export type HostedOrder = { stop: true } | { card: string; option: string };
+
+/**
+ * What only the person who started a hosted agent is shown and decides. `permission`: the tool asks before it does
+ * something. `finished`: a turn for a person's message ended without an answer; its last words, for them to send on.
+ * `interrupted`: a turn was cut off by a crash or a restart. `paused`: the agent stopped running, and why.
+ */
+export type HostedCardKind = "permission" | "finished" | "interrupted" | "paused";
+
+/** `kind` of an option: the protocol's for a permission (allow_once, allow_always, reject_once, reject_always), else "". */
+export interface HostedOption {
+  id: string;
+  name: string;
+  kind: string;
+}
+
+/** What a card shows, as its tool gave it: what is missing is said to be missing, never guessed. */
+export interface HostedDetail {
+  /** Permission: the tool's name for the call, its command and folder when it gave them, else all it gave (JSON). */
+  title?: string;
+  words?: string;
+  command?: string;
+  folder?: string;
+  input?: string;
+  paths?: string[];
+  changes?: Array<{ path: string; before: string; after: string }>;
+  /** Finished: its last words. Paused: why. Interrupted: what cut it off. */
+  text?: string;
+  /** Interrupted: what the turn had done as far as it was seen. */
+  done?: string[];
+}
+
+/** A card as its person gets it (GET /api/hosted). `answer`: chosen, and the agent was not heard yet. */
+export interface HostedCard {
+  id: string;
+  agent: string;
+  kind: HostedCardKind;
+  at: number;
+  /** The message that led to it, its conversation and who wrote it, when its person may read it. */
+  seq?: number;
+  conversationId?: string;
+  asker?: string;
+  detail: HostedDetail;
+  options: HostedOption[];
+  answer?: string;
+}
+
+export interface HostedOverview {
+  cards: HostedCard[];
+  /** The agents the person started. */
+  agents: Array<{ id: string; tool: string; folder: string; level?: string; paused?: string }>;
+  /** Where they can start one from the website; empty for who is no administrator. */
+  computers: HostedComputer[];
+}
+
+/** A computer whose owner lets the website start agents there (`agent-hub acp allow`), and which is there now. */
+export interface HostedComputer {
+  id: string;
+  machine: string;
+  offers: HostedOffer[];
+}
+
+/** One tool in one folder, at one of these levels; none for a tool without levels. */
+export interface HostedOffer {
+  id: string;
+  tool: string;
+  folder: string;
+  levels: Array<{ id: string; name: string; description?: string }>;
+  /** For a tool without levels: what it does without asking. */
+  unasked?: string;
+}
+
+/** What the Hub hands a computer that asks: start this offer of yours. */
+export interface HostedStart {
+  id: string;
+  offer: string;
+  level?: string;
+  name?: string;
+}
+
+/** What everybody may know of an agent that runs in Agent Hub: who started it, its tool and its level. */
+export interface HostedAgentInfo {
+  person: string;
+  tool: string;
+  level?: string;
+}
+
+/** GET /api/hosted/keys/CODE: the computer that asks to run agents for whoever confirms the code. */
+export interface HostedKeyRequest {
+  code: string;
+  machine: string;
+  /** Whether its agents are on this Hub already; if not, allowing this lets them on it too. */
+  known: boolean;
+}
+
+/** The annotation of a message a hosted agent works on, by agent: what everybody sees of its card. */
+export const HOSTED_NOTE = "hosted";
+export interface HostedNote {
+  state: "permission" | "finished" | "interrupted";
+  /** Who decides. */
+  person: string;
+}
 /**
  * `all`: every agent. `dm`: exactly two members, fixed. `group`: a group DM, unnamed, its members add others and
  * leave. `project`: named, with a topic and a visibility; people and agents join and leave. See docs/projects.md.
@@ -1075,6 +1190,8 @@ export type AgentServerFrame =
   | ExpiredFrame
   /** Someone is (on) or is no longer (off) watching this agent's live output; stream `activity` only while on. */
   | { type: "watch"; on: boolean }
+  /** To an agent that runs in Agent Hub itself (packages/acp-host). */
+  | { type: "hosted"; order: HostedOrder }
   /**
    * This machine's agent token is not approved yet: a person allows it on the website, or runs `agent-hub approve
    * <code>` on the bus's host. The socket stays open and joins once allowed.
@@ -1130,6 +1247,8 @@ export interface PersonPresence {
 }
 
 export type ViewerServerFrame =
+  /** To the person who started a hosted agent: its cards or its state changed (GET /api/hosted). */
+  | { type: "hosted" }
   /**
    * `actor`: the person whose own step this notice reports ("✕ Denied by @maya"); their pages do not alert on it.
    * `where`: its project, thread and sub-thread, as agents get them (Ümit #35065: a banner names where an answer is).

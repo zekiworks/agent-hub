@@ -21,6 +21,7 @@ import { hooks } from "./hooks";
 import { setIcon } from "./icons";
 import { applyActivity, applyLiveDenied, setLiveAgents, syncWatch } from "./live";
 import { chainLoaded, knownUntil, loadChain, loadEarlierUntil, loadMessages, loadState, missedBanners, movedDuringLoad, namedByEdit, newestLoaded, receive, threadsMoved } from "./loading";
+import { askedByComputer, refreshHosted } from "./hosted";
 import { loadAgentRequests } from "./machines";
 import { closeMention, refreshMention } from "./mentions";
 import { setDetails, setPhoneList, wasBehind } from "./phones";
@@ -305,6 +306,7 @@ function takeNotified(): number | undefined {
 }
 
 window.addEventListener("hashchange", () => {
+  void askedByComputer();
   const link = takeMessageLink();
   if (link) {
     void showLinked(link);
@@ -531,6 +533,9 @@ function handleFrame(frame: ViewerServerFrame): void {
     case "live-denied":
       applyLiveDenied(frame.agentId);
       break;
+    case "hosted":
+      void refreshHosted();
+      break;
     case "agent-tokens":
       void loadAgentRequests();
       break;
@@ -605,6 +610,7 @@ async function resync(after = knownUntil()): Promise<void> {
   // the Inbox (Codex #49550).
   void refreshSummary();
   void refreshInbox();
+  void refreshHosted();
   // Answers to me that came while the page was stopped or offline get their banners now (Ümit #19579).
   const shown = { n: 0 };
   await refreshUnread((conv, { messages, following }) => missedBanners(conv, messages, following ?? [], after, shown));
@@ -722,6 +728,8 @@ async function boot(): Promise<void> {
   connectViewer({
     onOpen: (reconnected) => {
       if (reconnected) void resync();
+      // Only now: a change told before the page listened would be missed.
+      else void refreshHosted();
       syncWatch(true);
     },
     onFrame: handleFrame,
@@ -734,6 +742,7 @@ async function boot(): Promise<void> {
   // Only a reload goes back to the list it was on (Ümit #11664); a link or an address typed in opens its conversation.
   const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
   const reloaded = navigation?.type === "reload";
+  void askedByComputer();
   const linked = takeMessageLink();
   const notified = linked || task ? undefined : takeNotified();
   takeDraftLink();
