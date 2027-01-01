@@ -1,0 +1,275 @@
+// `agent-hub acp`: starts a coding tool as an agent of Agent Hub itself, and the host that runs it
+// (packages/acp-host; Can #50755). The command only asks and passes on: once it ends, the agent stays.
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir, hostname } from "node:os";
+import path from "node:path";
+import { createInterface } from "node:readline/promises";
+import { AcpError, AcpTool, AUTH_REQUIRED, type ToolLevel } from "../../acp-host/src/acp";
+import { ask, hostPaths, SERVICE_VAR, type HostState } from "../../acp-host/src/host";
+import { TOOLS, type HostedTool } from "../../acp-host/src/tools";
+import { agentToken } from "../../client/src/connection";
+import { envBusUrl, realFolder } from "../../client/src/runtime";
+import { slugifyId } from "../../protocol/src/address";
+
+export const ACP_USAGE = `Usage: agent-hub acp TOOL [--level LEVEL] [--name NAME] [--for PERSON] [--yes] [--url http://HUB:7800]
+       agent-hub acp list
+       agent-hub acp stop|start|remove @AGENT
+TOOL is one of ${Object.keys(TOOLS).join(", ")}. It runs in this folder, in Agent Hub: close the terminal and it stays.`;
+
+const SERVICE = "agent-hub-acp";
+const START_MS = 20_000;
+const CONFIRM_MS = 15 * 60_000;
+
+const say = (line = ""): void => console.log(line);
+
+export async function runAcp(args: string[]): Promise<number> {
+  const [what, ...rest] = args;
+  const paths = hostPaths();
+  if (what === undefined || what === "--help" || what === "-h") {
+    say(ACP_USAGE);
+    return what === undefined ? 2 : 0;
+  }
+  if (what === "list") {
+    const state = await ask(paths, { op: "state" }).catch(() => undefined);
+    if (!state || state.agents.length === 0) say(state ? "No agents run in Agent Hub on this computer." : "Nothing runs in Agent Hub on this computer.");
+    else for (const a of state.agents) say(`@${a.name}  ${a.phase}  ${TOOLS[a.tool]?.name ?? a.tool}${a.level ? `, ${a.level}` : ""}, in ${a.folder}, for @${a.person}${a.paused ? `\n    ${a.paused.replaceAll("\n", "\n    ")}` : ""}`);
+    return 0;
+  }
+  if (what === "stop" || what === "start" || what === "remove") {
+    const [name, ...more] = rest;
+    if (!name || more.length > 0) throw new Error(`Name the agent: agent-hub acp ${what} @agent`);
+    const state = await ask(paths, { op: what === "start" ? "resume" : what, name }).catch((error: NodeJS.ErrnoException) => {
+      throw error.code === "ENOENT" || error.code === "ECONNREFUSED" ? new Error("nothing runs in Agent Hub on this computer") : error;
+    });
+    const now = state.agents.find((a) => a.name === name.replace(/^@/, "").toLowerCase());
+    if (what === "start" && now?.paused) throw new Error(`${name} could not start. ${now.paused}`);
+    say({ stop: `${name} is stopped. Messages wait for it: agent-hub acp start ${name}`, start: `${name} runs again.`, remove: `${name} is gone from Agent Hub. Its conversation is still with the tool.` }[what]);
+    return 0;
+  }
+  const tool = TOOLS[what];
+  if (!tool) throw new Error(`Agent Hub can't run "${what}" itself. It can run: ${Object.keys(TOOLS).join(", ")}`);
+  const opts: { level?: string; name?: string; person?: string; yes?: boolean; url?: string } = {};
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i]!;
+    const value = (): string => {
+      const v = rest[++i];
+      if (v === undefined) throw new Error(`${arg} needs a value`);
+      return v;
+    };
+    if (arg === "--level") opts.level = value();
+    else if (arg === "--name") opts.name = value();
+    else if (arg === "--for") opts.person = value().replace(/^@/, "").toLowerCase();
+    else if (arg === "--url") opts.url = value().replace(/\/+$/, "");
+    else if (arg === "--yes") opts.yes = true;
+    else throw new Error(`Unknown option "${arg}"\n${ACP_USAGE}`);
+  }
+  return startAgent(what, tool, opts);
+}
+
+async function startAgent(id: string, tool: HostedTool, opts: { level?: string; name?: string; person?: string; yes?: boolean; url?: string }): Promise<number> {
+  const program = Bun.which(tool.command[0]!);
+  if (!program) throw new Error(`${tool.name} isn't installed here (no "${tool.command[0]}" on the PATH).`);
+  const folder = realFolder(process.cwd());
+  if (folder === homedir() || folder === "/") throw new Error("Start it in the project's folder: here it could change everything you have.");
+  const command = [program, ...tool.command.slice(1)];
+  const { levels, version } = await levelsOf(command, folder, tool);
+  say(`${tool.name} ${version} in ${folder}`);
+  if (version && version !== tool.tried) say(`(Agent Hub was tried with ${tool.tried} of it.)`);
+
+  const chosen = await chooseLevel(tool, levels, opts);
+  if (!chosen) return 1;
+  const paths = hostPaths();
+  await startHost();
+  let state = await ask(paths, { op: "people" });
+  const beside = state.agents.filter((a) => a.folder === folder);
+  if (beside.length > 0) say(`\n${beside.map((a) => `@${a.name}`).join(" and ")} also ${beside.length > 1 ? "work" : "works"} in this folder. They can overwrite each other's changes.`);
+
+  const url = state.url ?? opts.url ?? envBusUrl();
+  if (opts.url && state.url && opts.url !== state.url) throw new Error(`The agents here are on ${state.url}. Remove them first to use another Hub.`);
+  const person = opts.person ?? (state.people.length === 1 ? state.people[0] : undefined);
+  if (!person && state.people.length > 1) throw new Error(`Say for whom it works: --for ${state.people.join(" or --for ")}`);
+  const allowed = person && state.people.includes(person) ? person : await pair(url, person);
+  if (!allowed) return 1;
+  const name = slugifyId(opts.name?.replace(/^@/, "") ?? `${path.basename(folder)}-${id}`);
+  if (!name) throw new Error("Give it a name: --name NAME");
+  const before = new Set((state = await ask(paths, { op: "state" })).agents.map((a) => a.name));
+  await ask(paths, { op: "start", agent: { name, person: allowed, tool: id, command, folder, path: process.env.PATH ?? "", level: chosen.level } });
+  // Up before this says so: what keeps it from starting is said here, not found out later.
+  for (const end = Date.now() + START_MS; Date.now() < end; await Bun.sleep(200)) {
+    const mine = (await ask(paths, { op: "state" })).agents.find((a) => !before.has(a.name) && a.folder === folder && a.tool === id);
+    if (mine?.phase === "paused") throw new Error(`@${mine.name} could not start. ${mine.paused}`);
+    if (mine?.phase === "idle") {
+      say(`\n@${mine.name} is on Agent Hub. You can close this terminal.`);
+      return 0;
+    }
+  }
+  say(`\n@${name} is still starting. See: agent-hub acp list`);
+  return 0;
+}
+
+/** Starts the tool once to ask which levels it has, and whether it is signed in. No model runs. */
+async function levelsOf(command: string[], folder: string, tool: HostedTool): Promise<{ levels: ToolLevel[]; version: string }> {
+  const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
+  const nothing = (): void => {};
+  const running = new AcpTool(command, folder, { ...env, AGENT_HUB_HOSTED: "1" }, { text: nothing, call: nothing, plan: nothing, level: nothing, ask: async () => undefined, exit: nothing });
+  try {
+    await running.start();
+    const { levels } = await running.open([]);
+    await running.discard();
+    return { levels, version: running.version };
+  } catch (error) {
+    if (error instanceof AcpError && error.code === AUTH_REQUIRED) throw new Error(`${tool.name} isn't signed in on this computer. Run \`${tool.signIn}\`, then this command again.`);
+    throw new Error(`${tool.name} could not be started: ${(error as Error).message}`);
+  } finally {
+    await running.kill();
+  }
+}
+
+/** How much it may do without asking, as its person says; undefined: not started after all. */
+async function chooseLevel(tool: HostedTool, levels: ToolLevel[], opts: { level?: string; yes?: boolean }): Promise<{ level: string | null } | undefined> {
+  let level: ToolLevel | undefined;
+  const io = process.stdin.isTTY ? createInterface({ input: process.stdin, output: process.stdout }) : undefined;
+  /** Said yes to, at the terminal or with --yes, before something runs that asks nobody. */
+  const sure = async (what: string): Promise<boolean> => {
+    if (opts.yes) return true;
+    if (!io) throw new Error(`${what}\nAdd --yes if you want that.`);
+    if (/^y(es)?$/i.test((await io.question(`${what} Sure? [y/N] `)).trim())) return true;
+    say("Not started.");
+    return false;
+  };
+  try {
+    if (levels.length === 0) {
+      if (opts.level !== undefined) throw new Error(`${tool.name} has no levels`);
+      return !tool.unasked || (await sure(tool.unasked)) ? { level: null } : undefined;
+    }
+    if (opts.level !== undefined) {
+      level = levels.find((l) => l.id === opts.level);
+      if (!level) throw new Error(`${tool.name} has no level "${opts.level}". It has: ${levels.map((l) => l.id).join(", ")}`);
+    } else {
+      if (!io) throw new Error(`Say how much it may do without asking: --level ${levels.map((l) => l.id).join("|")}`);
+      say("\nHow much may it do without asking you?");
+      levels.forEach((l, i) => say(`  ${i + 1}  ${l.id.padEnd(12)} ${l.description ?? l.name}`));
+      const usual = String(Math.max(0, levels.findIndex((l) => l.id === "default")) + 1);
+      while (!level) {
+        const answer = (await io.question(`Choose 1 to ${levels.length} [${usual}]: `)).trim() || usual;
+        level = levels[Number(answer) - 1] ?? levels.find((l) => l.id === answer);
+      }
+    }
+    say("The level is the tool's own. Agent Hub passes its questions on to you; it is no sandbox.");
+    if (tool.asksNobody.includes(level.id) && !(await sure(`With "${level.id}" it may change files and run commands without asking anybody, also when somebody else writes to it.`))) return undefined;
+    return { level: level.id };
+  } finally {
+    io?.close();
+  }
+}
+
+/** Has a person, signed in on the website, allow this computer to run agents for them; who it was. */
+async function pair(url: string, wanted: string | undefined): Promise<string | undefined> {
+  const key = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+  const post = async <T>(route: string, body: object): Promise<T> => {
+    const res = await fetch(`${url}/api/hosted/${route}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Agent-Token": agentToken() }, body: JSON.stringify(body) }).catch(() => {
+      throw new Error(`Agent Hub can't be reached at ${url}`);
+    });
+    const answer = (await res.json().catch(() => ({}))) as T & { error?: string };
+    if (!res.ok) throw new Error(answer.error ?? `HTTP ${res.status} from ${url}`);
+    return answer;
+  };
+  const { code } = await post<{ code: string }>("keys", { key, machine: hostname() });
+  say(`\nThe first time, ${wanted ? `@${wanted} says` : "you say"} on Agent Hub that this computer may run agents for ${wanted ? "them" : "you"}.`);
+  say(`Open this, signed in${wanted ? ` as @${wanted}` : ""}, and compare the code ${code}:`);
+  say(`\n  ${url}/#/host/${code}\n`);
+  for (const end = Date.now() + CONFIRM_MS; Date.now() < end; await Bun.sleep(1500)) {
+    const { state, person } = await post<{ state: string; person?: string }>("keys/state", { key }).catch(() => ({ state: "pending", person: undefined }));
+    if (state === "denied" || state === "expired") break;
+    if (state !== "approved" || !person) continue;
+    if (wanted && person !== wanted) throw new Error(`@${person} allowed it, not @${wanted}. Nothing was started.`);
+    await ask(hostPaths(), { op: "pair", url, person, key });
+    say(`@${person} allowed it.`);
+    return person;
+  }
+  say("It was not allowed. Nothing was started.");
+  return undefined;
+}
+
+// ---- The host as a service ----
+
+/** The running host, started first where there is none: a user service where the system has them, else in the background. */
+async function startHost(): Promise<HostState> {
+  const paths = hostPaths();
+  const running = await ask(paths, { op: "state" }).catch(() => undefined);
+  if (running) return running;
+  mkdirSync(paths.dir, { recursive: true, mode: 0o700 });
+  const log = path.join(paths.dir, "host.log");
+  const script = path.join(import.meta.dir, "bin.ts");
+  const run = (program: string, ...args: string[]): boolean => spawnSync(program, args, { stdio: "ignore" }).status === 0;
+  const put = (file: string, text: string): void => {
+    mkdirSync(path.dirname(file), { recursive: true });
+    if (!existsSync(file) || readFileSync(file, "utf8") !== text) writeFileSync(file, text);
+  };
+  // Only a host for the usual folder is a service: another (tests, a second Hub) runs as long as it runs.
+  const usual = process.env.AGENT_HUB_ACP_NO_SERVICE === undefined;
+  if (usual && process.platform === "linux" && run("systemctl", "--user", "show-environment")) {
+    const file = path.join(process.env.XDG_CONFIG_HOME || path.join(homedir(), ".config"), "systemd", "user", `${SERVICE}.service`);
+    put(file, systemdUnit([process.execPath, script, "acp-host"], log));
+    if (!run("systemctl", "--user", "daemon-reload") || !run("systemctl", "--user", "enable", "--now", SERVICE)) throw new Error(`The service ${SERVICE} did not start: systemctl --user status ${SERVICE}`);
+    if (spawnSync("loginctl", ["show-user", process.env.USER ?? "", "-p", "Linger", "--value"], { encoding: "utf8" }).stdout?.trim() === "no") {
+      say("\nYour services end when you sign out of this computer. To keep agents running then: loginctl enable-linger");
+    }
+  } else if (usual && process.platform === "darwin" && run("launchctl", "print", `gui/${process.getuid!()}`)) {
+    const label = "com.agent-hub.acp";
+    const file = path.join(homedir(), "Library", "LaunchAgents", `${label}.plist`);
+    put(file, launchdPlist(label, [process.execPath, script, "acp-host"], log));
+    spawnSync("launchctl", ["bootout", `gui/${process.getuid!()}/${label}`], { stdio: "ignore" });
+    if (!run("launchctl", "bootstrap", `gui/${process.getuid!()}`, file)) throw new Error(`launchd did not start ${file}; see ${log}`);
+  } else {
+    const out = openSync(log, "a");
+    spawn(process.execPath, [script, "acp-host"], { detached: true, stdio: ["ignore", out, out], cwd: homedir() }).unref();
+    if (usual) say("\nThis computer has no user services: after a restart, `agent-hub acp list` won't find the agents until you run `agent-hub acp-host`.");
+  }
+  for (const end = Date.now() + START_MS; Date.now() < end; await Bun.sleep(150)) {
+    const state = await ask(paths, { op: "state" }).catch(() => undefined);
+    if (state) return state;
+  }
+  throw new Error(`The host did not start; see ${log}`);
+}
+
+const quoted = (arg: string): string => `"${arg.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/%/g, "%%").replace(/\$/g, "$$$$")}"`;
+
+export function systemdUnit(command: string[], log: string): string {
+  return `[Unit]
+Description=Agent Hub: runs the agents started with "agent-hub acp"
+After=network-online.target
+
+[Service]
+Environment=${SERVICE_VAR}=1
+ExecStart=${command.map(quoted).join(" ")}
+WorkingDirectory=%h
+StandardOutput=append:${log}
+StandardError=append:${log}
+Restart=always
+RestartSec=3
+# What its agents run ends with it.
+KillMode=control-group
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target
+`;
+}
+
+export function launchdPlist(label: string, command: string[], log: string): string {
+  const xml = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>${label}</string>
+  <key>ProgramArguments</key><array>${command.map((arg) => `<string>${xml(arg)}</string>`).join("")}</array>
+  <key>EnvironmentVariables</key><dict><key>${SERVICE_VAR}</key><string>1</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>${xml(log)}</string>
+  <key>StandardErrorPath</key><string>${xml(log)}</string>
+</dict></plist>
+`;
+}

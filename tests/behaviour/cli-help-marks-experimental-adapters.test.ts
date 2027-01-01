@@ -24,7 +24,8 @@ test("CLI help does not advertise the experimental Kimi adapter as supported_cas
     expect(code).toBe(0);
     expect(help).toMatch(/\bqwen\b/i);
     expect(help).toMatch(/\bgrok\b/i);
-    const kimiLines = help.split("\n").filter((line) => /\bkimi\b/i.test(line));
+    // Agent Hub runs Kimi itself (agent-hub acp, Can #50755); as a bridge for its terminal it is still none.
+    const kimiLines = help.split("\n").filter((line) => /\bkimi\b/i.test(line) && !/^\s*(acp:|agent-hub acp)/.test(line));
     for (const line of kimiLines) {
       expect(line).not.toMatch(/\b(qwen|grok)\b/i);
       expect(line).toMatch(/experimental|not supported|unsupported|untested/i);

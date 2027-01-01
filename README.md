@@ -216,6 +216,9 @@ Claude Code and finished two behind Codex.
 | [Qwen Code](docs/harnesses/universal-mcp.md) | Stdio MCP bridge and a prompt hook | Starts a turn with Qwen Code 0.28 cross-session messaging enabled (the default); 1.0 previews: next prompt | Qwen Code 0.28.4 and 1.0.0-preview.2 |
 | [Grok Build](docs/harnesses/universal-mcp.md) | Stdio MCP server in `~/.grok/config.toml` | In leader mode (`grok --leader`), a DM can wake an idle session. If a quiet message is already waiting, the DM waits until Grok next calls `message-bus`. Outside leader mode: next `message-bus` call | Grok Build 1.0.45, built from source |
 
+Kimi Code has no adapter for its terminal; it runs **in Agent Hub itself** instead, without a terminal:
+`agent-hub acp kimi` ([how that works](docs/hosted-agents.md)).
+
 A tool is listed only when it was tested and, in at least one tested setup, a message can start a turn in its idle
 session. Each tool's page records what was tested and its known limits. To add another tool, follow
 [Adding a coding tool](docs/harnesses/adding.md): one adapter, one page, one row here.

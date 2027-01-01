@@ -21,6 +21,7 @@ import { navigate, threadHash, viewHash } from "./routing";
 import { replaceAddress } from "./nav";
 import { renderSidebar } from "./sidebar";
 import { approvalButtons, ownTaskButton, renderTaskBadge } from "./inbox";
+import { hostedUnder } from "./hosted";
 import { checkLines } from "./requestcheck";
 import { linkPreviewsFor } from "./linkpreview";
 import { forwardButton, renderForwarded, renderForwards } from "./forward";
@@ -1081,6 +1082,8 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   // What another agent says of a request for a yes (Ümit #50046), before the buttons that answer it.
   const check = checkLines(message);
   if (check) li.append(check);
+  const hosted = hostedUnder(message);
+  if (hosted) li.append(hosted);
   // An agent asks me for a yes: ✓ Approve and ✕ Deny right here (Ümit #49552). Only in the room: what is kept for it
   // there must not move to a card (Codex #49709).
   const decide = elsewhere ? undefined : approvalButtons(message);
