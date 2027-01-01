@@ -177,6 +177,8 @@ export interface BusServerOptions {
   signUpPushMs?: number;
   /** Tests only: when a hosted agent's question nobody decided is brought up once more (default an hour). */
   hostedRemindMs?: number;
+  /** Tests only: how long the website waits for a computer to start an agent. */
+  hostedStartMs?: number;
   /** Looks for newer releases and tells the administrators (update-check.ts; Can #39267); `agent-hub serve` gives it. */
   updates?: UpdateCheckOptions;
   /** This bus's name and pictures on the website (`--brand-name "Team Hub" --brand-logo FILE --brand-icon FILE`). */
@@ -327,7 +329,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const permissions = extensions ? new Permissions(ctx) : undefined;
   ctx.permissions = permissions;
   permissions?.start();
-  const hosted = new HostedAgents(ctx, (person, payload) => push.alert(person, payload), options.hostedRemindMs);
+  const hosted = new HostedAgents(ctx, (person, payload) => push.alert(person, payload), options.hostedRemindMs, options.hostedStartMs);
   ctx.hub.hostedInfo = (agent) => hosted.infoOf(agent);
   hosted.start();
   // A kind's first instructions for agents come from the extension that owns it (a bug's; Can #31593).

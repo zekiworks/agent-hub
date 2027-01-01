@@ -10,7 +10,8 @@ import { agentToken } from "../../client/src/connection";
 import { hubHome } from "../../protocol/src/home";
 import { Hosted, type HostedOptions, type Opened } from "./hosted";
 import type { Holder } from "./holder";
-import { HostStore, type HostedAgent } from "./store";
+import { HostStore, type HostedAgent, type Offer } from "./store";
+import { WebsiteStarts } from "./website";
 
 export interface HostPaths {
   dir: string;
@@ -29,7 +30,10 @@ export type HostRequest =
   /** The state, with only the people whose yes to this computer the Hub still knows; the others are forgotten. */
   | { op: "people" }
   | { op: "pair"; url: string; person: string; key: string }
-  | { op: "start"; agent: Pick<HostedAgent, "name" | "person" | "tool" | "command" | "folder" | "path" | "level"> }
+  | { op: "start"; agent: NewAgent }
+  /** The website may start this here from now on; or no more. */
+  | { op: "allow"; offer: Omit<Offer, "id"> }
+  | { op: "disallow"; tool: string; folder: string; person?: string }
   | { op: "stop" | "resume" | "remove"; name: string }
   /** Hands its conversation to a terminal, whose process is `holder`; `open` in the answer says what to run there. */
   | { op: "open"; name: string; holder: Holder }
@@ -40,15 +44,21 @@ export type HostRequest =
   /** After an update: the host starts anew, on the new code, as soon as no agent is at work. */
   | { op: "renew" };
 
+type NewAgent = Pick<HostedAgent, "name" | "person" | "tool" | "command" | "folder" | "path" | "level">;
+
 export interface HostState {
   pid: number;
   url?: string;
   /** The people who allowed this computer to run agents for them. */
   people: string[];
   open?: Opened;
+  /** What the website may start here. */
+  offers: Array<Pick<Offer, "person" | "tool" | "folder" | "levels">>;
   agents: Array<{ name: string; phase: string; paused?: string; tool: string; folder: string; person: string; level: string | null }>;
 }
 
+/** Shorter than the website waits (packages/server/src/hosted-computers.ts). */
+const START_MS = 25_000;
 const MCP_FILE = path.join(import.meta.dir, "mcp.ts");
 
 export class Host {
@@ -58,6 +68,7 @@ export class Host {
   private readonly keys = new Map<string, Hosted>();
   private readonly sockets = new Set<Socket>();
   private server?: Server;
+  private readonly website: WebsiteStarts;
 
   constructor(
     private readonly paths: HostPaths,
@@ -66,6 +77,7 @@ export class Host {
     mkdirSync(paths.dir, { recursive: true, mode: 0o700 });
     chmodSync(paths.dir, 0o700);
     this.store = new HostStore(paths.db);
+    this.website = new WebsiteStarts(this.store, () => options.token ?? agentToken(), (agent) => this.startForWebsite(agent), (line) => options.log(line));
   }
 
   /** Listens, then takes up every agent there was; refuses to be the second host. */
@@ -76,10 +88,12 @@ export class Host {
     await new Promise<void>((resolve, reject) => this.server!.once("error", reject).listen(this.paths.socket, resolve));
     chmodSync(this.paths.socket, 0o600);
     if (this.store.setting("url")) for (const agent of this.store.agents()) this.run(agent);
+    this.website.refresh();
   }
 
   async stop(): Promise<void> {
     this.server?.close();
+    this.website.close();
     await Promise.all([...this.agents.values()].map((agent) => agent.close()));
     for (const socket of this.sockets) socket.destroy();
     this.store.close();
@@ -161,18 +175,21 @@ export class Host {
         if (url && url !== request.url && this.agents.size > 0) throw new Error(`the agents here are on ${url}; remove them first (agent-hub acp remove)`);
         this.store.setSetting("url", request.url);
         this.store.setSetting(`key.${request.person}`, request.key);
+        this.website.refresh();
         break;
       }
-      case "start": {
-        const taken = new Set(this.store.agents().map((agent) => agent.name));
-        let name = request.agent.name;
-        for (let n = 2; taken.has(name); n++) name = `${request.agent.name}-${n}`;
-        if (!this.store.setting(`key.${request.agent.person}`)) throw new Error(`@${request.agent.person} has not allowed this computer to run agents for them`);
-        const agent: HostedAgent = { ...request.agent, name, id: randomUUID(), session: null, paused: null, refused: false, holder: null, server: `agent-hub-${randomUUID().slice(0, 8)}` };
-        this.store.addAgent(agent);
-        this.run(agent);
+      case "start":
+        this.add(request.agent);
         break;
-      }
+      case "allow":
+        this.allowedBy(request.offer.person);
+        this.store.addOffer({ ...request.offer, id: randomUUID() });
+        this.website.refresh();
+        break;
+      case "disallow":
+        if (this.store.removeOffers(request.tool, request.folder, request.person) === 0) throw new Error("The website could not start that here anyway");
+        this.website.refresh();
+        break;
       case "stop":
         await this.named(request.name).halt();
         break;
@@ -189,13 +206,9 @@ export class Host {
       case "back":
         this.named(request.name).back(request.id);
         break;
-      case "remove": {
-        const hosted = this.named(request.name);
-        await hosted.remove();
-        this.agents.delete(hosted.agent.id);
-        for (const [key, of] of this.keys) if (of === hosted) this.keys.delete(key);
+      case "remove":
+        await this.removeAgent(this.named(request.name));
         break;
-      }
       case "renew":
         void this.renewWhenIdle();
         break;
@@ -203,6 +216,40 @@ export class Host {
         throw new Error(`unknown request ${JSON.stringify((request as { op?: unknown }).op)}: the host may be older than this command; restart it`);
     }
     return this.state();
+  }
+
+  private allowedBy(person: string): void {
+    if (!this.store.setting(`key.${person}`)) throw new Error(`@${person} has not allowed this computer to run agents for them`);
+  }
+
+  private add(wanted: NewAgent): Hosted {
+    this.allowedBy(wanted.person);
+    const taken = new Set(this.store.agents().map((agent) => agent.name));
+    let name = wanted.name;
+    for (let n = 2; taken.has(name); n++) name = `${wanted.name}-${n}`;
+    const agent: HostedAgent = { ...wanted, name, id: randomUUID(), session: null, paused: null, refused: false, holder: null, server: `agent-hub-${randomUUID().slice(0, 8)}` };
+    this.store.addAgent(agent);
+    return this.run(agent);
+  }
+
+  private async removeAgent(hosted: Hosted): Promise<void> {
+    await hosted.remove();
+    this.agents.delete(hosted.agent.id);
+    for (const [key, of] of this.keys) if (of === hosted) this.keys.delete(key);
+  }
+
+  private async startForWebsite(wanted: NewAgent): Promise<string> {
+    const hosted = this.add(wanted);
+    for (const end = Date.now() + START_MS; Date.now() < end; await Bun.sleep(100)) {
+      const { name, phase, paused } = hosted.state;
+      if (phase === "paused") {
+        // It never ran: nothing of it stays, or wrong names would fill the computer.
+        await this.removeAgent(hosted);
+        throw new Error(`It could not start. ${paused}`);
+      }
+      if (hosted.connection.connected && phase !== "starting") return name;
+    }
+    throw new Error(`@${hosted.state.name} is still starting. Look for it in your list in a moment.`);
   }
 
   private async recheckPeople(): Promise<void> {
@@ -218,6 +265,7 @@ export class Host {
       const answer = (await res.json().catch(() => ({}))) as { state?: string };
       if (res.ok && answer.state !== "approved") this.store.forgetSetting(name);
     }
+    this.website.refresh();
   }
 
   private readonly renewal = Promise.withResolvers<void>();
@@ -243,6 +291,7 @@ export class Host {
       pid: process.pid,
       url: this.store.setting("url"),
       people: this.store.settingsLike("key.").map((name) => name.slice(4)),
+      offers: this.store.offers().map(({ person, tool, folder, levels }) => ({ person, tool, folder, levels })),
       agents: [...this.agents.values()].map((hosted) => ({ ...hosted.state, tool: hosted.agent.tool, folder: hosted.agent.folder, person: hosted.agent.person, level: hosted.agent.level })),
     };
   }

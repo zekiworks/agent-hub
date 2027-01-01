@@ -49,8 +49,13 @@ export class TestHost {
   async agent(name: string, { level = "default", flags = [] as string[], person = "umit" } = {}): Promise<void> {
     const folder = path.join(this.dir, `folder-${name}`);
     mkdirSync(folder, { recursive: true });
-    await ask(this.paths, { op: "start", agent: { name, person, tool: "kimi", command: [process.execPath, FAKE, this.log(name), ...flags], folder, path: process.env.PATH!, level } });
+    await ask(this.paths, { op: "start", agent: { name, person, tool: "kimi", command: this.command(name, flags), folder, path: process.env.PATH!, level } });
     await this.phase(name, "idle");
+  }
+
+  /** What starts the tool that writes its log under `name`. */
+  command(name: string, flags: string[] = []): string[] {
+    return [process.execPath, FAKE, this.log(name), ...flags];
   }
 
   log(name: string): string {

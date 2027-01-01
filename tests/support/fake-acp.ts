@@ -104,6 +104,8 @@ async function prompt(sessionId: string, text: string): Promise<string> {
 
 const known = (): string[] => (existsSync(sessions) ? (JSON.parse(readFileSync(sessions, "utf8")) as string[]) : []);
 const modes = { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }, { id: "plan", name: "Plan" }, { id: "yolo", name: "YOLO", description: "Auto-approve everything." }] };
+/** With a file LOG.levels: only the levels it names. */
+if (existsSync(`${log}.levels`)) modes.availableModes = modes.availableModes.filter((mode) => readFileSync(`${log}.levels`, "utf8").split(",").includes(mode.id));
 
 createInterface({ input: process.stdin }).on("line", async (line) => {
   const { id, method, params, result } = JSON.parse(line);

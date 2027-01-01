@@ -247,6 +247,33 @@ export interface HostedOverview {
   cards: HostedCard[];
   /** The agents the person started. */
   agents: Array<{ id: string; tool: string; folder: string; level?: string; paused?: string }>;
+  /** Where they can start one from the website; empty for who is no administrator. */
+  computers: HostedComputer[];
+}
+
+/** A computer whose owner lets the website start agents there (`agent-hub acp allow`), and which is there now. */
+export interface HostedComputer {
+  id: string;
+  machine: string;
+  offers: HostedOffer[];
+}
+
+/** One tool in one folder, at one of these levels; none for a tool without levels. */
+export interface HostedOffer {
+  id: string;
+  tool: string;
+  folder: string;
+  levels: Array<{ id: string; name: string; description?: string }>;
+  /** For a tool without levels: what it does without asking. */
+  unasked?: string;
+}
+
+/** What the Hub hands a computer that asks: start this offer of yours. */
+export interface HostedStart {
+  id: string;
+  offer: string;
+  level?: string;
+  name?: string;
 }
 
 /** What everybody may know of an agent that runs in Agent Hub: who started it, its tool and its level. */

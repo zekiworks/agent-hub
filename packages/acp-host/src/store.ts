@@ -4,6 +4,7 @@
 // and a turn without an end may have been done in part.
 import { Database } from "bun:sqlite";
 import type { HostedCardKind } from "../../protocol/src/types";
+import type { ToolLevel } from "./acp";
 import type { Opening } from "./holder";
 import type { Delivery } from "../../client/src/connection";
 
@@ -44,6 +45,17 @@ export interface Turn {
   lost: boolean;
 }
 
+/** What the website may start here (website.ts). No levels: the tool has none. */
+export interface Offer {
+  id: string;
+  person: string;
+  tool: string;
+  command: string[];
+  folder: string;
+  path: string;
+  levels: ToolLevel[];
+}
+
 export interface StoredCard {
   id: string;
   kind: HostedCardKind;
@@ -71,6 +83,10 @@ CREATE TABLE IF NOT EXISTS turns (
 );
 CREATE TABLE IF NOT EXISTS cards (
   id TEXT PRIMARY KEY, agent TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, kind TEXT NOT NULL, turn INTEGER
+);
+CREATE TABLE IF NOT EXISTS offers (
+  id TEXT PRIMARY KEY, person TEXT NOT NULL, tool TEXT NOT NULL, command TEXT NOT NULL, folder TEXT NOT NULL, path TEXT NOT NULL,
+  levels TEXT NOT NULL, UNIQUE (person, tool, folder)
 );
 CREATE TABLE IF NOT EXISTS reports (
   id INTEGER PRIMARY KEY AUTOINCREMENT, agent TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, route TEXT NOT NULL, body TEXT NOT NULL
@@ -128,6 +144,23 @@ export class HostStore {
     this.db
       .query("INSERT INTO agents (id, name, person, tool, command, folder, path, level, session, server, paused, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)")
       .run(a.id, a.name, a.person, a.tool, JSON.stringify(a.command), a.folder, a.path, a.level, a.session, a.server, a.paused, Date.now());
+  }
+
+  offers(): Offer[] {
+    return this.db
+      .query<Record<keyof Offer, string>, []>("SELECT id, person, tool, command, folder, path, levels FROM offers ORDER BY folder, tool, person")
+      .all()
+      .map((row) => ({ ...row, command: JSON.parse(row.command) as string[], levels: JSON.parse(row.levels) as ToolLevel[] }));
+  }
+
+  /** In place of what was allowed for the same tool, folder and person before. */
+  addOffer(o: Offer): void {
+    this.db.query("INSERT OR REPLACE INTO offers (id, person, tool, command, folder, path, levels) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)").run(o.id, o.person, o.tool, JSON.stringify(o.command), o.folder, o.path, JSON.stringify(o.levels));
+  }
+
+  /** How many there were. */
+  removeOffers(tool: string, folder: string, person?: string): number {
+    return this.db.query("DELETE FROM offers WHERE tool = ?1 AND folder = ?2 AND person = COALESCE(?3, person)").run(tool, folder, person ?? null).changes;
   }
 
   removeAgent(id: string): void {

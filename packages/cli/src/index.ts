@@ -65,6 +65,7 @@ const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir
        agent-hub up [--url http://HUB:7800] [--session 0] [--dry-run]
        agent-hub acp TOOL [--level LEVEL] [--name NAME] [--for PERSON] [--yes] [--url http://HUB:7800]
        agent-hub acp list | open @AGENT | stop @AGENT | start @AGENT | remove @AGENT
+       agent-hub acp allow TOOL [--level LEVEL,LEVEL] [--for PERSON] [--yes] | disallow TOOL
        agent-hub hooks install|uninstall [--dir REPO] [--remote NAME] [--url http://HUB:7800]
        agent-hub bug-commit [--url http://HUB:7800]
        agent-hub permission --tool codex|qwen --to PERSON --url https://HUB [--wait SECONDS]   (a PermissionRequest hook)

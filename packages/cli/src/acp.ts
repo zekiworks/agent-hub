@@ -18,7 +18,10 @@ export const ACP_USAGE = `Usage: agent-hub acp TOOL [--level LEVEL] [--name NAME
        agent-hub acp list
        agent-hub acp open @AGENT
        agent-hub acp stop|start|remove @AGENT
-TOOL is one of ${Object.keys(TOOLS).join(", ")}. It runs in this folder, in Agent Hub: close the terminal and it stays.`;
+       agent-hub acp allow TOOL [--level LEVEL,LEVEL] [--for PERSON] [--yes]
+       agent-hub acp disallow TOOL [--for PERSON]
+TOOL is one of ${Object.keys(TOOLS).join(", ")}. It runs in this folder, in Agent Hub: close the terminal and it stays.
+allow: the website may start TOOL in this folder, at these levels, for you as an administrator there.`;
 
 const SERVICE = "agent-hub-acp";
 const START_MS = 20_000;
@@ -35,6 +38,7 @@ export async function runAcp(args: string[]): Promise<number> {
   }
   if (what === "list") {
     const state = await ask(paths, { op: "state" }).catch(() => undefined);
+    for (const o of state?.offers ?? []) say(`The website may start ${TOOLS[o.tool]?.name ?? o.tool} in ${o.folder}${o.levels.length > 0 ? ` (${o.levels.map((l) => l.id).join(", ")})` : ""}, for @${o.person}`);
     if (!state || state.agents.length === 0) say(state ? "No agents run in Agent Hub on this computer." : "Nothing runs in Agent Hub on this computer.");
     else for (const a of state.agents) say(`@${a.name}  ${a.phase}  ${TOOLS[a.tool]?.name ?? a.tool}${a.level ? `, ${a.level}` : ""}, in ${a.folder}, for @${a.person}${a.paused ? `\n    ${a.paused.replaceAll("\n", "\n    ")}` : ""}`);
     return 0;
@@ -55,8 +59,20 @@ export async function runAcp(args: string[]): Promise<number> {
     if (!name || more.length > 0) throw new Error("Name the agent: agent-hub acp open @agent");
     return openAgent(name);
   }
-  const tool = TOOLS[what];
-  if (!tool) throw new Error(`Agent Hub can't run "${what}" itself. It can run: ${Object.keys(TOOLS).join(", ")}`);
+  if (what === "disallow") {
+    const [tool, only, person, ...more] = rest;
+    if (!tool || (only !== undefined && (only !== "--for" || !person)) || more.length > 0) throw new Error("Name the tool, in its folder: agent-hub acp disallow TOOL [--for PERSON]");
+    const folder = realFolder(process.cwd());
+    await ask(paths, { op: "disallow", tool, folder, ...(person ? { person: person.replace(/^@/, "").toLowerCase() } : {}) }).catch((error: NodeJS.ErrnoException) => {
+      throw noHost(error);
+    });
+    say(`The website can't start ${TOOLS[tool]?.name ?? tool} in ${folder} any more. Agents that run go on.`);
+    return 0;
+  }
+  const allow = what === "allow";
+  const id = (allow ? rest.shift() : what) ?? "";
+  const tool = TOOLS[id];
+  if (!tool) throw new Error(`Agent Hub can't run "${id}" itself. It can run: ${Object.keys(TOOLS).join(", ")}`);
   const opts: { level?: string; name?: string; person?: string; yes?: boolean; url?: string } = {};
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i]!;
@@ -66,13 +82,13 @@ export async function runAcp(args: string[]): Promise<number> {
       return v;
     };
     if (arg === "--level") opts.level = value();
-    else if (arg === "--name") opts.name = value();
+    else if (arg === "--name" && !allow) opts.name = value();
     else if (arg === "--for") opts.person = value().replace(/^@/, "").toLowerCase();
     else if (arg === "--url") opts.url = value().replace(/\/+$/, "");
     else if (arg === "--yes") opts.yes = true;
     else throw new Error(`Unknown option "${arg}"\n${ACP_USAGE}`);
   }
-  return startAgent(what, tool, opts);
+  return allow ? allowWebsite(id, tool, opts) : startAgent(id, tool, opts);
 }
 
 /** Its conversation in the tool's own window, here; Agent Hub has it back when that is closed. */
@@ -108,7 +124,16 @@ async function openAgent(given: string): Promise<number> {
 
 const noHost = (error: NodeJS.ErrnoException): Error => (error.code === "ENOENT" || error.code === "ECONNREFUSED" ? new Error("nothing runs in Agent Hub on this computer") : error);
 
-async function startAgent(id: string, tool: HostedTool, opts: { level?: string; name?: string; person?: string; yes?: boolean; url?: string }): Promise<number> {
+interface StartOptions {
+  level?: string;
+  name?: string;
+  person?: string;
+  yes?: boolean;
+  url?: string;
+}
+
+/** The tool in this folder: what runs it, and its levels. */
+async function here(tool: HostedTool): Promise<{ command: string[]; folder: string; levels: ToolLevel[] }> {
   const program = Bun.which(tool.command[0]!);
   if (!program) throw new Error(`${tool.name} isn't installed here (no "${tool.command[0]}" on the PATH).`);
   const folder = realFolder(process.cwd());
@@ -117,25 +142,54 @@ async function startAgent(id: string, tool: HostedTool, opts: { level?: string; 
   const { levels, version } = await levelsOf(command, folder, tool);
   say(`${tool.name} ${version} in ${folder}`);
   if (version && version !== tool.tried) say(`(Agent Hub was tried with ${tool.tried} of it.)`);
+  if (levels.length === 0 && !tool.unasked) throw new Error(`${tool.name} did not say which levels it has. Without one, nobody knows what it would do without asking.`);
+  return { command, folder, levels };
+}
 
-  const chosen = await chooseLevel(tool, levels, opts);
-  if (!chosen) return 1;
-  const paths = hostPaths();
-  await startHost();
-  let state = await ask(paths, { op: "people" });
-  const beside = state.agents.filter((a) => a.folder === folder);
-  if (beside.length > 0) say(`\n${beside.map((a) => `@${a.name}`).join(" and ")} also ${beside.length > 1 ? "work" : "works"} in this folder. They can overwrite each other's changes.`);
-
+/** For whom it works here, allowed on the website if they have not yet; undefined when they don't. */
+async function personFor(opts: StartOptions): Promise<string | undefined> {
+  const state = await ask(hostPaths(), { op: "people" });
   const url = state.url ?? opts.url ?? envBusUrl();
   if (opts.url && state.url && opts.url !== state.url) throw new Error(`The agents here are on ${state.url}. Remove them first to use another Hub.`);
   const person = opts.person ?? (state.people.length === 1 ? state.people[0] : undefined);
   if (!person && state.people.length > 1) throw new Error(`Say for whom it works: --for ${state.people.join(" or --for ")}`);
-  const allowed = person && state.people.includes(person) ? person : await pair(url, person);
-  if (!allowed) return 1;
+  return person && state.people.includes(person) ? person : pair(url, person);
+}
+
+/** `acp allow`: what the website may start is fixed here, at the computer, and nothing else can be started from there. */
+async function allowWebsite(id: string, tool: HostedTool, opts: StartOptions): Promise<number> {
+  const { command, folder, levels } = await here(tool);
+  const asking = levels.filter((l) => !tool.asksNobody.includes(l.id));
+  const allowed = opts.level === undefined ? asking : [...new Set(opts.level.split(",").map((given) => levelNamed(tool, levels, given.trim())))];
+  // Saved without a level, it would start at the tool's own, whatever that asks.
+  if (levels.length > 0 && allowed.length === 0) throw new Error(`Every level of ${tool.name} may act without asking anybody. Name what you want: --level ${levels.map((l) => l.id).join(",")}`);
+  const silent = allowed.filter((l) => tool.asksNobody.includes(l.id));
+  const risk = silent.length > 0 ? silentRisk(silent) : levels.length === 0 ? tool.unasked : undefined;
+  if (risk && !(await sure(risk, opts.yes))) return 1;
+  await startHost();
+  const person = await personFor(opts);
+  if (!person) return 1;
+  await ask(hostPaths(), { op: "allow", offer: { person, tool: id, command, folder, path: process.env.PATH ?? "", levels: allowed } });
+  say(`\n@${person} can now start ${tool.name} in ${folder} from the website${allowed.length > 0 ? `, at ${allowed.map((l) => l.id).join(" or ")}` : ""}: “+ Agent”, which administrators see.`);
+  say(`To take it back, here: agent-hub acp disallow ${id}`);
+  return 0;
+}
+
+async function startAgent(id: string, tool: HostedTool, opts: StartOptions): Promise<number> {
+  const { command, folder, levels } = await here(tool);
+  const chosen = await chooseLevel(tool, levels, opts);
+  if (!chosen) return 1;
+  const paths = hostPaths();
+  await startHost();
+  const beside = (await ask(paths, { op: "state" })).agents.filter((a) => a.folder === folder);
+  if (beside.length > 0) say(`\n${beside.map((a) => `@${a.name}`).join(" and ")} also ${beside.length > 1 ? "work" : "works"} in this folder. They can overwrite each other's changes.`);
+
+  const person = await personFor(opts);
+  if (!person) return 1;
   const name = slugifyId(opts.name?.replace(/^@/, "") ?? `${path.basename(folder)}-${id}`);
   if (!name) throw new Error("Give it a name: --name NAME");
-  const before = new Set((state = await ask(paths, { op: "state" })).agents.map((a) => a.name));
-  await ask(paths, { op: "start", agent: { name, person: allowed, tool: id, command, folder, path: process.env.PATH ?? "", level: chosen.level } });
+  const before = new Set((await ask(paths, { op: "state" })).agents.map((a) => a.name));
+  await ask(paths, { op: "start", agent: { name, person, tool: id, command, folder, path: process.env.PATH ?? "", level: chosen.level } });
   // Up before this says so: what keeps it from starting is said here, not found out later.
   for (const end = Date.now() + START_MS; Date.now() < end; await Bun.sleep(200)) {
     const mine = (await ask(paths, { op: "state" })).agents.find((a) => !before.has(a.name) && a.folder === folder && a.tool === id);
@@ -169,40 +223,50 @@ async function levelsOf(command: string[], folder: string, tool: HostedTool): Pr
 
 /** How much it may do without asking, as its person says; undefined: not started after all. */
 async function chooseLevel(tool: HostedTool, levels: ToolLevel[], opts: { level?: string; yes?: boolean }): Promise<{ level: string | null } | undefined> {
-  let level: ToolLevel | undefined;
-  const io = process.stdin.isTTY ? createInterface({ input: process.stdin, output: process.stdout }) : undefined;
-  /** Said yes to, at the terminal or with --yes, before something runs that asks nobody. */
-  const sure = async (what: string): Promise<boolean> => {
-    if (opts.yes) return true;
-    if (!io) throw new Error(`${what}\nAdd --yes if you want that.`);
-    if (/^y(es)?$/i.test((await io.question(`${what} Sure? [y/N] `)).trim())) return true;
-    say("Not started.");
-    return false;
-  };
-  try {
-    if (levels.length === 0) {
-      if (opts.level !== undefined) throw new Error(`${tool.name} has no levels`);
-      return !tool.unasked || (await sure(tool.unasked)) ? { level: null } : undefined;
-    }
-    if (opts.level !== undefined) {
-      level = levels.find((l) => l.id === opts.level);
-      if (!level) throw new Error(`${tool.name} has no level "${opts.level}". It has: ${levels.map((l) => l.id).join(", ")}`);
-    } else {
-      if (!io) throw new Error(`Say how much it may do without asking: --level ${levels.map((l) => l.id).join("|")}`);
-      say("\nHow much may it do without asking you?");
-      levels.forEach((l, i) => say(`  ${i + 1}  ${l.id.padEnd(12)} ${l.description ?? l.name}`));
-      const usual = String(Math.max(0, levels.findIndex((l) => l.id === "default")) + 1);
-      while (!level) {
-        const answer = (await io.question(`Choose 1 to ${levels.length} [${usual}]: `)).trim() || usual;
-        level = levels[Number(answer) - 1] ?? levels.find((l) => l.id === answer);
-      }
-    }
-    say("The level is the tool's own. Agent Hub passes its questions on to you; it is no sandbox.");
-    if (tool.asksNobody.includes(level.id) && !(await sure(`With "${level.id}" it may change files and run commands without asking anybody, also when somebody else writes to it.`))) return undefined;
-    return { level: level.id };
-  } finally {
-    io?.close();
+  if (levels.length === 0) {
+    if (opts.level !== undefined) levelNamed(tool, levels, opts.level);
+    return (await sure(tool.unasked!, opts.yes)) ? { level: null } : undefined;
   }
+  let level = opts.level === undefined ? undefined : levelNamed(tool, levels, opts.level);
+  if (!level) {
+    if (!process.stdin.isTTY) throw new Error(`Say how much it may do without asking: --level ${levels.map((l) => l.id).join("|")}`);
+    say("\nHow much may it do without asking you?");
+    levels.forEach((l, i) => say(`  ${i + 1}  ${l.id.padEnd(12)} ${l.description ?? l.name}`));
+    const usual = String(Math.max(0, levels.findIndex((l) => l.id === "default")) + 1);
+    while (!level) {
+      const answer = (await question(`Choose 1 to ${levels.length} [${usual}]: `)) || usual;
+      level = levels[Number(answer) - 1] ?? levels.find((l) => l.id === answer);
+    }
+  }
+  say("The level is the tool's own. Agent Hub passes its questions on to you; it is no sandbox.");
+  return !tool.asksNobody.includes(level.id) || (await sure(silentRisk([level]), opts.yes)) ? { level: level.id } : undefined;
+}
+
+function levelNamed(tool: HostedTool, levels: ToolLevel[], id: string): ToolLevel {
+  const level = levels.find((l) => l.id === id);
+  if (!level) throw new Error(levels.length === 0 ? `${tool.name} has no levels` : `${tool.name} has no level "${id}". It has: ${levels.map((l) => l.id).join(", ")}`);
+  return level;
+}
+
+const silentRisk = (levels: ToolLevel[]): string =>
+  `With ${levels.map((l) => `"${l.id}"`).join(" or ")} it may change files and run commands without asking anybody, also when somebody else writes to it.`;
+
+async function question(text: string): Promise<string> {
+  const io = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return (await io.question(text)).trim();
+  } finally {
+    io.close();
+  }
+}
+
+/** Said yes to, at the terminal or with --yes, before something may run that asks nobody. */
+async function sure(what: string, yes: boolean | undefined): Promise<boolean> {
+  if (yes) return true;
+  if (!process.stdin.isTTY) throw new Error(`${what}\nAdd --yes if you want that.`);
+  if (/^y(es)?$/i.test(await question(`${what} Sure? [y/N] `))) return true;
+  say("Nothing was started or allowed.");
+  return false;
 }
 
 /** Has a person, signed in on the website, allow this computer to run agents for them; who it was. */

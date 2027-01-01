@@ -2256,6 +2256,9 @@ button:disabled {
   gap: 8px;
   margin-top: 10px;
 }
+.hosted-folder {
+  overflow-wrap: anywhere;
+}
 .hosted-no {
   color: var(--danger);
 }
@@ -3355,8 +3358,9 @@ button:disabled {
   letter-spacing: 0;
 }
 
-/* + Room, + Project, + Group (Ümit #18850, #18852: small purple text that did nothing visible when tapped): an outlined
+/* + Agent, + Room, + Project, + Group (Ümit #18850, #18852: small purple text that did nothing visible when tapped): an outlined
    pill that lights up while pressed; on a phone, larger to read and hit. */
+#new-agent-btn,
 #new-room-btn,
 #new-project-btn,
 #new-group-btn {
@@ -3367,20 +3371,24 @@ button:disabled {
   line-height: 18px;
   transition: background-color 120ms ease;
 }
+#new-agent-btn:hover,
 #new-room-btn:hover,
 #new-project-btn:hover,
 #new-group-btn:hover {
   text-decoration: none;
 }
+#new-agent-btn:hover,
 #new-room-btn:hover,
 #new-project-btn:hover,
 #new-group-btn:hover,
+#new-agent-btn:active,
 #new-room-btn:active,
 #new-project-btn:active,
 #new-group-btn:active {
   background: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 @media (max-width: 640px) {
+  #new-agent-btn,
   #new-room-btn,
   #new-project-btn,
   #new-group-btn {

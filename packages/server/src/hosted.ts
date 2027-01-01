@@ -21,6 +21,7 @@ import {
 } from "@agent-bus/protocol";
 import { tokenHash, type BusContext } from "./context";
 import { mayRead } from "./conversations";
+import { HostedComputers } from "./hosted-computers";
 import { HttpError, readJsonObject } from "./http";
 import { writeMessageAs } from "./messages";
 
@@ -97,13 +98,16 @@ interface CardRow {
 export class HostedAgents {
   private readonly db: Database;
   private timer?: ReturnType<typeof setInterval>;
+  private readonly computers: HostedComputers;
 
   constructor(
     private readonly ctx: BusContext,
     private readonly alert: (person: string, payload: PushPayload) => void,
-    private readonly remindMs = REMIND_MS
+    private readonly remindMs = REMIND_MS,
+    startMs?: number
   ) {
     this.db = ctx.db.db;
+    this.computers = new HostedComputers(ctx, (hash) => this.holds(this.key(hash)), startMs);
     this.db.exec(SCHEMA);
     for (const row of this.db.query<AgentRow, []>("SELECT * FROM hosted_agents").all()) this.keepInfo(row);
   }
@@ -115,6 +119,7 @@ export class HostedAgents {
 
   stop(): void {
     clearInterval(this.timer);
+    this.computers.stop();
   }
 
   /** What everybody may know of a hosted agent (Participant.hosted); kept, as each list of participants asks for all. */
@@ -146,6 +151,9 @@ export class HostedAgents {
     if (first === "keys" && !second) return this.askKey(req, body);
     if (first === "keys" && second === "state") return this.keyState(req, body);
     if (first === "keys" && second && !third) return this.decideKey(req, second, body);
+    if (first === "start" && !second) return this.computers.start(req, body);
+    if (first === "computer" && !second) return this.computers.ask(req, this.keyOf(req, body), body);
+    if (first === "computer" && second === "started" && !third) return this.computers.started(this.keyOf(req, body).hash, body);
     if (first === "stop" && !second) return this.stopAgent(req, body);
     if (first === "cards" && second && third === "answer") return this.answer(req, second, body);
     // The rest is the agent's own, from its computer.
@@ -207,6 +215,19 @@ export class HostedAgents {
     if (!row || this.machineOf(req) !== row.token_hash) return { state: "expired" };
     if (row.state === "pending" && row.asked_at < Date.now() - CODE_MS) return { state: "expired" };
     return { state: row.state, ...(row.state === "approved" ? { person: row.person! } : {}) };
+  }
+
+  private holds(row: KeyRow | null): row is KeyRow & { person: string } {
+    return row?.state === "approved" && row.person !== null && this.ctx.hub.isHuman(row.person) && this.ctx.tokens.isApproved(row.token_hash);
+  }
+
+  /** The allowed key a computer shows, with its machine account's token. */
+  private keyOf(req: Request, body: Record<string, unknown>): { hash: string; person: string; machine: string } {
+    const row = typeof body.key === "string" ? this.key(hashOf(body.key)) : null;
+    if (!this.holds(row) || this.machineOf(req) !== row.token_hash) {
+      throw new HttpError(403, "Nobody on this Hub has allowed this computer to run agents for them");
+    }
+    return { hash: row.hash, person: row.person, machine: row.machine };
   }
 
   private key(hash: string): KeyRow | null {
@@ -500,7 +521,7 @@ export class HostedAgents {
         };
       });
     const agents = this.db.query<AgentRow, [string]>("SELECT * FROM hosted_agents WHERE person = ?1 ORDER BY agent").all(me);
-    return { cards, agents: agents.map((a) => ({ id: a.agent, tool: a.tool, folder: a.folder, ...(a.level ? { level: a.level } : {}), ...(a.paused ? { paused: a.paused } : {}) })) };
+    return { cards, computers: this.computers.of(me), agents: agents.map((a) => ({ id: a.agent, tool: a.tool, folder: a.folder, ...(a.level ? { level: a.level } : {}), ...(a.paused ? { paused: a.paused } : {}) })) };
   }
 
   private notify(card: CardRow): void {

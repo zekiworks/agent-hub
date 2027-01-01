@@ -52,6 +52,19 @@ up to the computer's memory and the limits of your account with the tool's maker
 Qwen Code and OpenCode also have an adapter for the terminal. Both ways work side by side: an agent that Agent Hub runs
 leaves the adapter out (update it with `agent-hub install qwen` or `agent-hub install opencode` if it is older than this).
 
+### From the website
+
+`agent-hub acp allow kimi`, once in a project's folder, lets you start Kimi Code there from the website too, also from
+your phone: **+ Agent**, at the top of the list. Nothing is allowed before you run it.
+
+- It allows that tool in that folder, at the levels that ask you; `--level default,plan` names them. One that may ask
+  nobody is allowed only when you name it, with an extra yes (or `--yes`).
+- The computer keeps this list and checks each start itself. The website can choose from the list and a name, and nothing
+  else: no other folder, program or option.
+- **+ Agent** is there only for you, whom the computer works for, and only if you are an administrator of the Hub. If your
+  last sign-in is more than 5 minutes old, it asks for your passkey or password first.
+- `agent-hub acp disallow kimi` in the folder takes it back; `agent-hub acp list` shows what is allowed.
+
 ## Use it
 
 - **Write to it** as to any agent. One message is one turn; what you write meanwhile is its next turn.

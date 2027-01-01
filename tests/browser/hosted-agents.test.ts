@@ -1,12 +1,14 @@
 // An agent that runs in Agent Hub itself, as its person sees it (packages/server/ui/hosted.ts; Can #50755): she allows
 // the computer, sees in full what the tool asks and decides it on her phone, in the room and in the Inbox; the others
 // read only that it waits for her.
+import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import type { Page } from "playwright-core";
 import { holderOf } from "../../packages/acp-host/src/holder";
 import { ask } from "../../packages/acp-host/src/host";
+import { setRole } from "../../packages/server/src/auth";
 import { TestHost, until } from "../support/acp";
 import { browserTest, closeBrowser, openSite } from "../support/browser";
 import { post, startHub, type TestHub } from "../support/hub";
@@ -141,3 +143,54 @@ browserTest("her agent's last words, a turn cut off, and Stop on its page", asyn
     await context.close();
   }
 }, 60_000);
+
+for (const phone of [false, true]) {
+  browserTest(`+ Agent starts one where her computer allows it, at the level she chooses (${phone ? "phone" : "desktop"})`, async () => {
+    const name = phone ? "night-owl" : "day-owl";
+    const folder = path.join(host.dir, "orchard");
+    mkdirSync(folder, { recursive: true });
+    const db = new Database(path.join(hub.dataDir, "message-bus.sqlite"), { strict: true });
+    db.exec("PRAGMA busy_timeout = 5000;");
+    setRole(db, "umit", "admin", true);
+    const { page, context, errors } = await openSite(hub, { human: "umit", phone, hash: "#/c/all" });
+    try {
+      if (phone) await page.locator("#back-btn").first().click({ timeout: 5000 });
+      const button = page.getByRole("button", { name: "+ Agent" });
+      // Nothing is allowed yet, so there is nothing to press.
+      if (!phone) {
+        await page.getByText("Agents", { exact: true }).first().waitFor({ timeout: 5000 });
+        expect(await button.count()).toBe(0);
+      }
+      const levels = [{ id: "default", name: "Default", description: "Asks before it changes anything." }, { id: "plan", name: "Plan", description: "Reads and plans, changes nothing." }];
+      await ask(host.paths, { op: "allow", offer: { person: "umit", tool: "kimi", command: host.command(name), folder, path: process.env.PATH!, levels } });
+      await button.click({ timeout: 5000 });
+      const dialog = page.getByRole("dialog", { name: "New agent" });
+      expect(await dialog.getByLabel("Where").locator("option").allTextContents()).toEqual(["Kimi Code in orchard, on bariton"]);
+      await dialog.getByText(folder).waitFor({ timeout: 2000 });
+      await dialog.getByText("Asks before it changes anything.").waitFor({ timeout: 2000 });
+      await dialog.getByLabel("What it may do without asking you").selectOption("Plan");
+      await dialog.getByText("Reads and plans, changes nothing.").waitFor({ timeout: 2000 });
+      await dialog.getByLabel("Name (optional)").fill(name);
+      expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await shot(page, `new-agent-${phone ? "phone" : "desktop"}`);
+      // Signed in long ago: it asks who is there, and starts nothing before that.
+      db.query("UPDATE auth_sessions SET fresh_at = NULL").run();
+      await dialog.getByRole("button", { name: "Start" }).click();
+      const confirm = page.getByRole("dialog", { name: "Confirm that it is you" });
+      await confirm.getByRole("button", { name: "Cancel" }).click({ timeout: 5000 });
+      expect((await ask(host.paths, { op: "state" })).agents.some((agent) => agent.name === name)).toBe(false);
+      db.query("UPDATE auth_sessions SET fresh_at = ?1").run(Date.now());
+      await dialog.getByRole("button", { name: "Start" }).click();
+      await dialog.waitFor({ state: "detached", timeout: 10_000 });
+      expect(new URL(page.url()).hash).toBe(`#/to/${name}`);
+      expect((await host.phase(name, "idle")).level).toBe("plan");
+      await shot(page, `new-agent-there-${phone ? "phone" : "desktop"}`);
+      await ask(host.paths, { op: "disallow", tool: "kimi", folder });
+      if (!phone) await button.waitFor({ state: "hidden", timeout: 5000 });
+      expect(errors).toEqual([]);
+    } finally {
+      db.close();
+      await context.close();
+    }
+  }, 60_000);
+}

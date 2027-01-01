@@ -4,14 +4,17 @@
 // and the question whether a computer may run agents for me. A tool's words are shown as text, never as markup.
 import { HOSTED_NOTE, type HostedCard, type HostedKeyRequest, type HostedNote, type HostedOption, type HostedOverview, type Message, type Participant } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
-import { errorText, relativeTime } from "./format";
+import { confirmed } from "./confirm";
+import { dom } from "./dom";
+import { errorText, relativeTime, shortPath } from "./format";
 import { el, h } from "./html";
 import { placeRequests } from "./machines";
 import { refreshPane, renderRail } from "./pane";
+import { navigate } from "./routing";
 import { state } from "./state";
 import { mentionNodes } from "./text";
 
-let mine: HostedOverview = { cards: [], agents: [] };
+let mine: HostedOverview = { cards: [], agents: [], computers: [] };
 let asked = 0;
 let shown = 0;
 
@@ -32,6 +35,7 @@ export async function refreshHosted(): Promise<void> {
     const message = boxes.get(box);
     if (message) draw(box, message);
   }
+  dom.newAgentBtn.hidden = mine.computers.length === 0;
   renderRail();
   refreshPane("inbox");
 }
@@ -240,6 +244,86 @@ export function holdText(agent: Participant): string | undefined {
   const hold = agent.online ? agent.status?.hold : undefined;
   if (!hold) return undefined;
   return agent.hosted && hold !== "stopping" && hold !== "terminal" ? `${HOLDS[hold]} (@${agent.hosted.person})` : HOLDS[hold];
+}
+
+// ---- + Agent ----
+
+dom.newAgentBtn.addEventListener("click", () => newAgent());
+
+/** Starts an agent where one of my computers allows it (`agent-hub acp allow` there), and opens my DM with it. */
+function newAgent(): void {
+  const places = mine.computers.flatMap((computer) => computer.offers.map((offer) => ({ computer, offer })));
+  if (places.length === 0) return;
+  const dialog = h("dialog", "dialog ask-dialog");
+  const form = h("form");
+  const field = (text: string, control: HTMLElement): HTMLLabelElement => {
+    const label = h("label", "", text);
+    label.append(control);
+    return label;
+  };
+  const where = h("select");
+  places.forEach(({ computer, offer }, i) => where.append(new Option(`${offer.tool} in ${offer.folder.split("/").at(-1)}, on ${computer.machine}`, String(i))));
+  const level = h("select");
+  const levels = field("What it may do without asking you", level);
+  const about = h("p", "dialog-hint");
+  const folder = h("p", "dialog-hint hosted-folder");
+  const beside = h("p", "dialog-hint");
+  const name = h("input");
+  name.type = "text";
+  name.maxLength = 48;
+  name.autocomplete = "off";
+  name.placeholder = "its folder and tool";
+  const problem = h("p", "agent-request-error");
+  problem.setAttribute("role", "alert");
+  const describe = (): void => {
+    const { offer } = places[Number(where.value)]!;
+    about.textContent = offer.levels.length > 0 ? (offer.levels.find((l) => l.id === level.value)?.description ?? "") : (offer.unasked ?? "");
+  };
+  const place = (): void => {
+    const { offer } = places[Number(where.value)]!;
+    level.replaceChildren(...offer.levels.map((l) => new Option(l.name, l.id)));
+    if (offer.levels.some((l) => l.id === "default")) level.value = "default";
+    levels.hidden = offer.levels.length === 0;
+    const there = mine.agents.filter((agent) => agent.folder === offer.folder).map((agent) => `@${agent.id}`);
+    folder.textContent = shortPath(offer.folder);
+    beside.textContent = there.length > 0 ? `${there.join(" and ")} also ${there.length > 1 ? "work" : "works"} in this folder. They can overwrite each other's changes.` : "";
+    describe();
+  };
+  where.addEventListener("change", place);
+  level.addEventListener("change", describe);
+  place();
+  const cancel = h("button", "btn", "Cancel");
+  cancel.type = "button";
+  cancel.addEventListener("click", () => dialog.close());
+  const start = h("button", "btn btn-primary", "Start");
+  start.type = "submit";
+  const actions = h("div", "dialog-actions");
+  actions.append(cancel, start);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const { computer, offer } = places[Number(where.value)]!;
+    start.disabled = true;
+    start.textContent = "Starting…";
+    problem.textContent = "";
+    try {
+      const body = { computer: computer.id, offer: offer.id, ...(offer.levels.length > 0 ? { level: level.value } : {}), ...(name.value.trim() ? { name: name.value.trim() } : {}) };
+      const started = await confirmed(() => postJson<{ agent: string }>("/api/hosted/start", body));
+      if (started) {
+        dialog.close();
+        return navigate({ kind: "draft", to: [started.agent] });
+      }
+    } catch (error) {
+      problem.textContent = errorText(error);
+    }
+    start.disabled = false;
+    start.textContent = "Start";
+  });
+  form.append(h("h2", "", "New agent"), field("Where", where), folder, beside, levels, about, field("Name (optional)", name), problem, actions);
+  dialog.append(form);
+  dialog.setAttribute("aria-label", "New agent");
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
 }
 
 // ---- A computer that asks ----

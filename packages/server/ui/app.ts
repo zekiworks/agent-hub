@@ -728,6 +728,8 @@ async function boot(): Promise<void> {
   connectViewer({
     onOpen: (reconnected) => {
       if (reconnected) void resync();
+      // Only now: a change told before the page listened would be missed.
+      else void refreshHosted();
       syncWatch(true);
     },
     onFrame: handleFrame,
@@ -763,7 +765,6 @@ async function boot(): Promise<void> {
     if (!PHONE.matches) dom.input.focus();
     void refreshUnread();
     void refreshInbox();
-    void refreshHosted();
     // Back after a time away (Ümit #33323, i9): what happened meanwhile, at the top of the list.
     void refreshSummary();
     // A device that just signed in with a password: a passkey for the next time (Can #35625). Then, as on one that just

@@ -186,6 +186,34 @@ test("open: nothing opens that the host has not written down, when it refuses or
   }
 }, 20_000);
 
+test("allow: what the website may start, fixed at the computer; what asks nobody only when named, with an extra yes", async () => {
+  const list = async () => {
+    const shown = run(["list"]);
+    await shown.code;
+    return shown.out().split("\n").filter((line) => line.startsWith("The website"));
+  };
+  const silent = run(["allow", "kimi", "--level", "plan,yolo"]);
+  expect([await silent.code, silent.out()]).toEqual([1, expect.stringContaining("Add --yes")]);
+  expect(await list()).toEqual([]);
+  const usual = run(["allow", "kimi"]);
+  expect([await usual.code, usual.out()]).toEqual([0, expect.stringContaining(`@umit can now start Kimi Code in ${shop} from the website, at default or plan`)]);
+  expect(await list()).toEqual([`The website may start Kimi Code in ${shop} (default, plan), for @umit`]);
+  expect(await run(["allow", "kimi", "--level", "plan,yolo", "--yes"]).code).toBe(0);
+  expect(await list()).toEqual([`The website may start Kimi Code in ${shop} (plan, yolo), for @umit`]);
+  expect(await run(["disallow", "kimi"]).code).toBe(0);
+  expect(await list()).toEqual([]);
+}, 40_000);
+
+test("allow: a tool that offers only what asks nobody, or does not say what it offers, is not allowed on a guess (Codex #51006)", async () => {
+  for (const [levels, says] of [["yolo", "Every level of Kimi Code may act without asking anybody"], ["", "did not say which levels it has"]] as const) {
+    writeFileSync(path.join(home, "kimi.log.levels"), levels);
+    const refused = run(["allow", "kimi"]);
+    expect([await refused.code, refused.out()]).toEqual([1, expect.stringContaining(says)]);
+  }
+  rmSync(path.join(home, "kimi.log.levels"));
+  expect((await ask(paths(), { op: "state" })).offers).toEqual([]);
+}, 20_000);
+
 test("after an update the host starts anew with its agents, once none is at work", async () => {
   const resumed = (): number => readFileSync(path.join(home, "kimi.log"), "utf8").split("\n").filter((line) => line.startsWith("resume ")).length;
   const before = resumed();
