@@ -848,7 +848,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     // The person who asked @system for a reminder takes it back (Can #24370).
     const reminderMatch = /^\/api\/reminders\/(\d+)\/cancel$/.exec(pathname);
     if (method === "POST" && reminderMatch?.[1]) return json(await reminders.cancel(req, Number(reminderMatch[1])));
-    // Scheduled work (Ümit #33323): a person who is a member sets it up, changes, pauses, resumes or deletes it.
+    // Scheduled work (Ümit #33323): a person who is a member sets it up, changes, pauses, resumes or deletes it; an agent
+    // sets up and deletes its own (Can #50534).
     if (method === "POST" && pathname === "/api/scheduled") return json(await scheduledWork.create(req));
     const scheduledMatch = /^\/api\/scheduled\/(\d+)(?:\/(pause|resume|delete))?$/.exec(pathname);
     if (method === "POST" && scheduledMatch?.[1]) return json(await scheduledWork.change(req, Number(scheduledMatch[1]), scheduledMatch[2]));

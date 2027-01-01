@@ -403,6 +403,15 @@ CREATE TABLE IF NOT EXISTS scheduled_runs (
   seq INTEGER
 );
 CREATE INDEX IF NOT EXISTS scheduled_runs_task ON scheduled_runs(scheduled_id, id);
+-- The runs agents got of work they set up for themselves (Codex #50581): kept also when that work is deleted, so that
+-- setting it up anew gives no second turn.
+CREATE TABLE IF NOT EXISTS scheduled_own_runs (
+  seq INTEGER PRIMARY KEY,
+  agent TEXT NOT NULL,
+  scheduled_id INTEGER NOT NULL,
+  at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS scheduled_own_runs_agent ON scheduled_own_runs(agent, at);
 
 -- Messages pinned in their conversation (#10757): a reference, never a copy; unpinning keeps the message.
 CREATE TABLE IF NOT EXISTS pinned_messages (

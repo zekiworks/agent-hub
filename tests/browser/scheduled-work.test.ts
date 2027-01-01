@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { PostMessageResponse, ScheduledTaskResponse, ScheduledWorkResponse } from "@agent-bus/protocol";
 import type { BusConnection } from "../../packages/client/src/connection";
+import { BusTool } from "../../packages/client/src/tool";
 import { startTaskExtension, type TaskExtension } from "../helpers";
 import { browserTest, closeBrowser, openSite } from "../support/browser";
 import { connectAgent, post, startHub, type TestHub } from "../support/hub";
@@ -177,4 +178,38 @@ browserTest("a run marked done while the list is being loaded again shows done, 
   } finally {
     await context.close();
   }
+}, 60_000);
+
+browserTest("an agent sets up work for itself with its tool: the room sees whose it is, its run wakes it, and a person can pause it (Can #50534)", async () => {
+  const tool = new BusTool(inkling);
+  const run = async (params: Record<string, unknown>): Promise<string> => JSON.stringify(await tool.run({ to: "#lab", ...params } as never, dataDir));
+  await expect(run({ op: "scheduled", message: "Make the release", days: ["someday"], time: "09:00" })).rejects.toThrow("no weekday");
+  await expect(run({ op: "scheduled", message: "Make the release", days: ["mon"] })).rejects.toThrow("scheduled needs");
+  const said = await run({ op: "scheduled", message: "Make the release", days: ["mon", "Thursday"], time: "09:00", time_zone: "Europe/Istanbul" });
+  expect(said).toContain("Mon, Thu 09:00 (Europe/Istanbul) → @inkling, set up by itself, next run ");
+  const own = (await scheduled()).find((item) => item.text === "Make the release")!;
+  expect(await run({ op: "scheduled" })).toContain(`${own.id} · Mon, Thu 09:00 (Europe/Istanbul)`);
+
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${lab}` });
+  try {
+    clock = own.nextAt! + 1000;
+    const posted = page.locator("#message-list > .msg", { hasText: "@inkling set this up for itself: Make the release" }).last();
+    await posted.getByText(/Task · @inkling: open/).waitFor({ timeout: 10_000 });
+    if (SHOT) await page.screenshot({ path: SHOT.replace(/\.png$/, "-own.png") });
+    await page.getByRole("button", { name: "Conversation menu" }).or(page.locator("#conv-more-btn")).first().click();
+    await page.getByRole("menuitem", { name: "Scheduled work…" }).click();
+    const item = page.getByRole("list", { name: "Scheduled tasks" }).getByRole("listitem").filter({ hasText: "Make the release" });
+    await item.getByText(/· @inkling set it up for itself$/).waitFor({ timeout: 10_000 });
+    if (SHOT) await page.screenshot({ path: SHOT.replace(/\.png$/, "-own-list.png") });
+    await item.getByRole("button", { name: "Pause" }).click();
+    await item.getByText("Paused by @carol · @inkling set it up for itself").waitFor({ timeout: 10_000 });
+    await expect(run({ op: "unschedule", scheduled_id: own.id })).rejects.toThrow("@carol paused it");
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+  const other = await run({ op: "scheduled", message: "Water the plants", days: ["sun"], time: "08:00" });
+  const id = Number(/(\d+) · Sun 08:00/.exec(other)![1]);
+  expect(await run({ op: "unschedule", scheduled_id: id })).toContain(`Scheduled task ${id} is deleted`);
+  expect((await scheduled()).some((item) => item.id === id)).toBe(false);
 }, 60_000);

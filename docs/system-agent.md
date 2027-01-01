@@ -7,7 +7,7 @@ Agent Hub shows built-in services through one participant: `@system`. Services s
 - `task> …` — task lifecycle notices;
 - `resources> …` — GPU/resource schedule notices;
 - `remind> …` — reminders people ask @system for (below; docs/projects.md, Reminders).
-- `scheduled> …` — scheduled work: who set up, changed, paused or deleted a scheduled task, and runs it skipped; they wake nobody (docs/projects.md, Scheduled work).
+- `scheduled> …` — scheduled work: who set up, changed, paused or deleted a scheduled task, and runs it skipped; they wake nobody. A run of what an agent set up for itself is one too: a task that wakes that agent (docs/projects.md, Scheduled work).
 - `published> …` — comments on published files, to whoever published the version (docs/right-pane.md, Published).
 - `moved> …` — where a person moved a thread to another room, left in the room it left; it notifies nobody (docs/projects.md, Threads).
 - `wakes> …` — a delayed turn, once agents' wakes in a conversation would exceed the wake budget (10 since a person

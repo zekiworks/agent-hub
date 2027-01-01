@@ -31,6 +31,9 @@ import type {
   ReceiptEvent,
   StateResponse,
   TasksResponse,
+  ScheduledTask,
+  ScheduledTaskResponse,
+  ScheduledWorkResponse,
 } from "../../protocol/src/types";
 import { hubEnv, hubHome } from "../../protocol/src/home";
 import type { GpuSubscription, ReservationResponse, ResourcesResponse } from "../../protocol/src/resources";
@@ -351,6 +354,29 @@ export class BusConnection {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ from: this.requireId(), ...(reason ? { reason } : {}) }),
+    });
+  }
+
+  /** The scheduled work of a conversation (Can #50534). */
+  async scheduled(conversationId: string): Promise<ScheduledTask[]> {
+    return (await this.request<ScheduledWorkResponse>(`/api/conversations/${encodeURIComponent(conversationId)}/scheduled?as=${encodeURIComponent(this.requireId())}`, { method: "GET" })).scheduled;
+  }
+
+  /** Sets up scheduled work for this agent itself: `days` 0 (Sunday) to 6, `time` "09:00", in `timeZone` (default the Hub's). */
+  async scheduleWork(conversationId: string, work: { text: string; days: number[]; time: string; timeZone?: string }): Promise<ScheduledTask> {
+    return (await this.request<ScheduledTaskResponse>("/api/scheduled", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from: this.requireId(), conversationId, ...work }),
+    })).scheduled!;
+  }
+
+  /** Deletes scheduled work this agent set up for itself. */
+  async unscheduleWork(id: number): Promise<void> {
+    await this.request<ScheduledTaskResponse>(`/api/scheduled/${id}/delete`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from: this.requireId() }),
     });
   }
 

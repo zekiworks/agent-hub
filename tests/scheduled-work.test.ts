@@ -13,6 +13,7 @@ import path from "node:path";
 import type { AgentServerFrame, Message, PostMessageResponse, ScheduledTaskResponse, ScheduledWorkResponse } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
 import { epochAt } from "../packages/server/src/reminders";
+import { renameAgent } from "../packages/server/src/rename";
 import { nextRunAt, scheduledWhen } from "../packages/server/src/scheduled";
 import { agentSocketUrl, getJson, postJson, startBus, startTaskExtension, type TaskExtension } from "./helpers";
 
@@ -423,12 +424,11 @@ test("deleting the room deletes its scheduled work, paused or not, with what bec
   expect(count(b, "SELECT COUNT(*) AS n FROM scheduled_runs")).toBe(0);
 }, 20_000);
 
-test("only people who are members manage scheduled work; whoever changes or resumes it becomes its owner, and the room hears of each step", async () => {
+test("people who are members manage scheduled work; whoever changes or resumes it becomes its owner, and the room hears of each step", async () => {
   const b = await start(ist(21, 1));
   const id = await lab(b);
-  // An agent, and a person who is not a member, are refused; so are an agent outside it, a person as the assignee, a
-  // time and a zone that are none, no day, and #all.
-  expect((await postJson(b, "/api/scheduled", weekdays(id, { from: "inkling" }))).status).toBe(403);
+  // A person who is not a member is refused; so are an agent outside it, a person as the assignee, a time and a zone
+  // that are none, no day, and #all.
   expect((await postJson(b, "/api/scheduled", weekdays(id, { from: "erin" }))).status).toBe(403);
   for (const bad of [{ assignee: "dave" }, { assignee: "nobody" }, { time: "25:00" }, { timeZone: "Mars/Base" }, { days: [] }, { days: [7] }, { text: " " }]) {
     expect((await postJson(b, "/api/scheduled", weekdays(id, bad))).status).toBe(400);
@@ -464,6 +464,129 @@ test("only people who are members manage scheduled work; whoever changes or resu
     `scheduled> @carol resumed scheduled work: ${line("owl", "03:30")}. Its runs are now tasks from @carol.`,
     `scheduled> @dave deleted scheduled work: ${line("owl", "03:30")}.`,
   ]);
+}, 20_000);
+
+test("an agent sets up work for itself: each run is a task from @system that wakes it, people can stop it, and it deletes only its own (Can #50534)", async () => {
+  const b = await start(ist(21, 1));
+  const id = await lab(b);
+  const own = (extra: Record<string, unknown> = {}) => ({ from: "inkling", conversationId: id, text: "Make the release", days: [1], time: "09:00", timeZone: TZ, ...extra });
+  const post = (route: string, body: unknown) => postJson(b, `/api/scheduled${route}`, body);
+
+  // For nobody else, and only where a person is who can see and stop it.
+  expect((await post("", own({ assignee: "owl" }))).status).toBe(403);
+  const between = (await ok<PostMessageResponse>(postJson(b, "/api/messages", { from: "inkling", to: "@owl", text: "Just us." }))).conversation.id;
+  expect((await post("", own({ conversationId: between }))).status).toBe(403);
+  const { scheduled } = await ok<ScheduledTaskResponse>(post("", own()));
+  expect(scheduled).toMatchObject({ owner: "inkling", assignee: "inkling", when: "Mon 09:00 (Europe/Istanbul)", nextAt: ist(21, 9) });
+  // Its time without a zone is the Hub's own.
+  const hubs = (await ok<ScheduledTaskResponse>(post("", own({ timeZone: undefined, days: [6] })))).scheduled!;
+  expect(hubs.timeZone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  await ok(post(`/${hubs.id}/delete`, { from: "inkling" }));
+
+  clock = ist(21, 9) + 1000;
+  const run = (await until(b, id, (ms) => ms.some((m) => m.task))).find((m) => m.task)!;
+  expect(run).toMatchObject({ from: "system", systemSource: "scheduled", fromKind: "agent", wake: ["inkling"], task: { type: "task", assignees: [{ id: "inkling", state: "open" }] } });
+  expect(run.text).toBe("scheduled> @inkling set this up for itself: Make the release\n\n⏰ Scheduled run · Mon 09:00 (Europe/Istanbul)");
+  await until(b, id, () => inkling.some((f) => f.type === "deliver" && f.message.seq === run.seq));
+  await ok(postJson(b, `/api/tasks/${run.seq}/done`, { from: "inkling" }));
+
+  // Not another's, not one a person paused, and nothing but deleting.
+  const carols = (await ok<ScheduledTaskResponse>(post("", weekdays(id)))).scheduled!;
+  expect((await post(`/${carols.id}/delete`, { from: "inkling" })).status).toBe(403);
+  expect((await post(`/${scheduled!.id}/delete`, { from: "owl" })).status).toBe(403);
+  expect((await post(`/${scheduled!.id}/pause`, { from: "inkling" })).status).toBe(403);
+  expect((await post(`/${scheduled!.id}`, own({ time: "10:00" }))).status).toBe(403);
+  await ok(post(`/${scheduled!.id}/pause`, { from: "dave" }));
+  expect((await post(`/${scheduled!.id}/delete`, { from: "inkling" })).status).toBe(403);
+  // Resumed by a person it is that person's, as any other.
+  expect((await ok<ScheduledTaskResponse>(post(`/${scheduled!.id}/resume`, { from: "dave" }))).scheduled).toMatchObject({ owner: "dave", assignee: "inkling" });
+
+  // Ten, and no more.
+  for (let i = 0; i < 10; i++) await ok(post("", own({ text: `Job ${i}` })));
+  expect((await post("", own({ text: "One more" }))).status).toBe(409);
+}, 20_000);
+
+test("with no person left, an agent's own work is paused, also when the last one leaves while Tasks prepares the run (Codex #50581)", async () => {
+  const b = await start(ist(21, 1), { between: true });
+  const id = await lab(b);
+  await ok(postJson(b, "/api/scheduled", { from: "inkling", conversationId: id, text: "Count the eggs", days: [1, 2, 3], time: "02:00", timeZone: TZ }));
+  const leave = async (who: string) => expect((await postJson(b, `/api/conversations/${id}/leave`, { from: who })).status).toBe(200);
+  await leave("dave");
+  // The last one goes while the Tasks service has the run in hand.
+  const task = holdNextTask();
+  clock = ist(21, 2) + 1000;
+  await task.held;
+  await leave("carol");
+  task.release();
+  const said = (): string[] => {
+    const db = new Database(path.join(dataDir, "message-bus.sqlite"), { readonly: true });
+    const rows = db.query<{ text: string }, []>("SELECT text FROM messages WHERE text LIKE 'scheduled> Paused%' OR text LIKE '%Scheduled run%'").all();
+    db.close();
+    return rows.map((row) => row.text);
+  };
+  for (let i = 0; i < 200 && said().length === 0; i++) await Bun.sleep(20);
+  clock = ist(22, 2) + 1000;
+  await Bun.sleep(200);
+  expect(said()).toEqual([
+    "scheduled> Paused scheduled work: Mon, Tue, Wed 02:00 (Europe/Istanbul) → @inkling: “Count the eggs”. No person is in this conversation any more to see it; a person here can resume it and become its owner.",
+  ]);
+}, 20_000);
+
+test("an agent gets no second turn by deleting its work and setting it up again, and at most ten a day (Codex #50581)", async () => {
+  const b = await start(ist(21, 1));
+  const id = await lab(b);
+  const own = async (time: string, timeZone = TZ) => (await ok<ScheduledTaskResponse>(postJson(b, "/api/scheduled", { from: "inkling", conversationId: id, text: "Go on", days: [0, 1, 2, 3, 4, 5, 6], time, timeZone }))).scheduled!.id;
+  const drop = (own: number) => ok(postJson(b, `/api/scheduled/${own}/delete`, { from: "inkling" }));
+  const runs = (ms: Message[]) => ms.filter((m) => m.task);
+  const at = (minute: number) => `02:${String(minute).padStart(2, "0")}`;
+
+  let mine = await own(at(0));
+  clock = ist(21, 2) + 1000;
+  const first = runs(await until(b, id, (ms) => runs(ms).length === 1))[0]!;
+  // Its run still open, what replaces it is kept back.
+  await drop(mine);
+  mine = await own(at(1));
+  clock += 60_000;
+  const held = notices(await until(b, id, (ms) => notices(ms).some((m) => m.text.includes("Skipped")))).find((m) => m.text.includes("Skipped"))!;
+  expect(held.text).toEndWith(`@inkling has not finished a run of the work it deleted, #${first.seq}.`);
+  await ok(postJson(b, `/api/tasks/${first.seq}/done`, { from: "inkling" }));
+
+  // Done each time and set up again, in whatever time zone: ten in all, then none until a day is over.
+  for (let n = 2; n <= 10; n++) {
+    await drop(mine);
+    mine = n % 2 ? await own(at(n)) : await own(`23:${String(n).padStart(2, "0")}`, "UTC");
+    clock = ist(21, 2) + n * 60_000 + 1000;
+    const run = runs(await until(b, id, (ms) => runs(ms).length === n)).at(-1)!;
+    await ok(postJson(b, `/api/tasks/${run.seq}/done`, { from: "inkling" }));
+  }
+  await drop(mine);
+  mine = await own(at(11));
+  clock = ist(21, 2) + 11 * 60_000 + 1000;
+  await until(b, id, (ms) => notices(ms).some((m) => m.text.endsWith("@inkling had 10 runs of its own scheduled work in the last 22 hours, the most an agent can have.")));
+  expect((await listOf(b, id))[0]!.runs[0]).toMatchObject({ outcome: "limit" });
+  // A person's for the same agent is not held by it.
+  await ok(postJson(b, "/api/scheduled", weekdays(id, { time: at(12) })));
+  clock += 60_000;
+  await until(b, id, (ms) => runs(ms).some((m) => m.from === "carol"));
+  clock = ist(22, 2) + 11 * 60_000 + 1000;
+  await until(b, id, (ms) => runs(ms).filter((m) => m.from === "system").length === 11);
+}, 30_000);
+
+test("an agent's own scheduled work: renamed, it stays its own; taken out of the room, its run is skipped (Can #50534)", async () => {
+  const b = await start(ist(21, 1));
+  const id = await lab(b);
+  await ok(postJson(b, "/api/scheduled", { from: "owl", conversationId: id, text: "Count the eggs", days: [1, 2], time: "02:00", timeZone: TZ }));
+  await ok(postJson(b, `/api/conversations/${id}/remove`, { from: "carol", id: "owl" }));
+  clock = ist(21, 2) + 1000;
+  const said = notices(await until(b, id, (ms) => notices(ms).length === 2)).map((m) => m.text);
+  expect(said).toEqual([
+    "scheduled> @owl set up scheduled work for itself: Mon, Tue 02:00 (Europe/Istanbul) → @owl: “Count the eggs”. A person here can change, pause or delete it.",
+    "scheduled> Skipped the Mon 21 Dec, 02:00 run of Mon, Tue 02:00 (Europe/Istanbul) → @owl: “Count the eggs”: @owl is no longer in this conversation.",
+  ]);
+  const db = new Database(path.join(dataDir, "message-bus.sqlite"), { strict: true });
+  renameAgent(db, "owl", "barn-owl");
+  db.close();
+  expect(await listOf(b, id)).toMatchObject([{ owner: "barn-owl", assignee: "barn-owl" }]);
 }, 20_000);
 
 test("an agent taken out of the conversation: its run is skipped with a notice; an owner who left: it is paused with a notice", async () => {

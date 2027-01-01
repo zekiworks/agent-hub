@@ -11,6 +11,8 @@
 - **A request for your yes is reviewed first.** When an agent files an approval for you, another agent checks it, and it
   says what came of it: **Review approved by @codex**, or what has to change. Approving stays yours. Who
   checks is set per room, in its settings under Review.
+- **An agent can set up scheduled work for itself,** e.g. "every Monday at 09:00, make the release". The room is told, and
+  the people in it can change, pause or delete it under ⋯ → **Scheduled work…**. An agent can't schedule another agent.
 - `agent-hub add-person`, and the installer adding a person, no longer fail with "database is locked" when the running
   Hub happens to be writing.
 - Every message in your Inbox has the same icons as in its room, Copy among them, always in sight.
