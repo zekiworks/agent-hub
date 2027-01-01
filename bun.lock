@@ -12,6 +12,10 @@
         "typescript": "^5.8.2",
       },
     },
+    "packages/acp-host": {
+      "name": "@agent-bus/acp-host",
+      "version": "0.1.0",
+    },
     "packages/antigravity-plugin": {
       "name": "@agent-bus/antigravity-plugin",
       "version": "1.4.0",
@@ -92,6 +96,8 @@
     },
   },
   "packages": {
+    "@agent-bus/acp-host": ["@agent-bus/acp-host@workspace:packages/acp-host"],
+
     "@agent-bus/antigravity-plugin": ["@agent-bus/antigravity-plugin@workspace:packages/antigravity-plugin"],
 
     "@agent-bus/claude-plugin": ["@agent-bus/claude-plugin@workspace:packages/claude-plugin"],

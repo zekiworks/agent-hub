@@ -1,6 +1,8 @@
 // The bus's live state: the agents' and viewers' sockets and everything sent over them (participant lists with
 // status, deliveries, receipts, live-output watching). Everything else is in the database.
 import {
+  type HostedAgentInfo,
+  type HostedOrder,
   replyAddress,
   threadPath,
   RETIRED_AFTER_DAYS,
@@ -379,6 +381,8 @@ export class Hub {
     if (record.kind === "agent") {
       const status = this.statusOf(this.agentSockets.get(record.id) ?? []);
       if (status) participant.status = status;
+      const hosted = this.hostedInfo(record.id);
+      if (hosted) participant.hosted = hosted;
       if (connections > 0) participant.sessions = this.sessionsOf(record.id);
       const waiting = this.waitingOf(record.id);
       if (waiting !== undefined) participant.waiting = waiting;
@@ -1072,6 +1076,23 @@ export class Hub {
   /** Every viewer watching some agent's live output now. */
   liveViewers(): Socket[] {
     return [...this.watchers.values()].flatMap((set) => [...set]);
+  }
+
+  /** What `agent` is when it runs in Agent Hub itself (hosted.ts). */
+  hostedInfo: (agent: string) => HostedAgentInfo | undefined = () => undefined;
+
+  /** Tells the pages of `person` that something of their hosted agents changed. */
+  hostedChanged(person: string): void {
+    const frame = JSON.stringify({ type: "hosted" } satisfies ViewerServerFrame);
+    for (const ws of this.viewers) if (ws.data.kind === "viewer" && ws.data.human === person) ws.send(frame);
+    this.scheduleViewerParticipants();
+  }
+
+  /** Whether the hosted agent is connected to hear it. */
+  orderHosted(agent: string, order: HostedOrder): boolean {
+    if (!this.agentSockets.get(agent)?.size) return false;
+    this.sendToAgent(agent, { type: "hosted", order });
+    return true;
   }
 
   private sendToAgent(agentId: string, frame: AgentServerFrame): void {
