@@ -27,6 +27,7 @@
     "packages/mail-ext/src/**/*.ts",
     "packages/universal-mcp/src/**/*.ts",
     "packages/universal-mcp/scripts/**/*.ts",
+    "scripts/**/*.ts",
     "tests/**/*.ts"
   ]
 }

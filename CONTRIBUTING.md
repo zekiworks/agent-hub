@@ -26,9 +26,26 @@ the Hub. Keep one change per pull request.
 
 ## Releases
 
+A release goes out every Monday, from `main`, when [CHANGELOG.md](CHANGELOG.md) has something under **Unreleased**. A
+change that misses it goes out the Monday after; an urgent fix may go out any day, the same way.
+
+1. **Choose the number.** Something new: the middle number goes up (1.5.0). Only fixes: the last one (1.4.1).
+2. **Prepare it** on a branch from `main`: `bun scripts/release.ts prepare X.Y.Z`, then `bun install`. It sets the
+   version everywhere, closes the changelog's Unreleased part and drafts `docs/releases/vX.Y.Z.md` from it.
+3. **Write the notes:** the draft holds every entry. Keep what matters to the people who use the Hub, and check the
+   Upgrade part against what changed: a new option, a service to restart, a proxy path.
+4. **Test it on a clean machine,** in Docker: `dash tests/smoke/install-sh.sh nohup`, then
+   `dash tests/smoke/install-sh.sh systemd`. They install, upgrade and roll back.
+5. **Commit it as `Agent Hub X.Y.Z`,** open the pull request, have it reviewed and merge it with **Rebase and merge**
+   once its checks are green. Until it is published nothing else is merged.
+6. **Publish it** when the checks are green on `main` too: `GITHUB_TOKEN=… bun scripts/release.ts publish X.Y.Z`. It
+   tags the commit, publishes the GitHub release with its checksum, checks it the way `agent-hub update` will, and moves
+   `stable` there. If it stops half way, run it again.
+
+When a test or a check fails, the release waits until it is fixed; the day is not a reason to skip one.
+
 The install commands and links in the docs use the branch `stable`, so they never change. It points at the newest
-release: once a release is published, move it there with `git push origin 'vX.Y.Z^{commit}:refs/heads/stable'`. Nothing
-else is pushed to it.
+release. Only step 6 pushes to it.
 
 `agent-hub update` reads three things of a release, and refuses it or shows no news without them: the GitHub release's
 `SHA256SUMS` file (`sha256sum install.sh >SHA256SUMS` at the tag), `install.sh` at the tag, pinned to it, and
