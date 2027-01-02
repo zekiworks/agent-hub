@@ -19,6 +19,7 @@ import {
   type SpeechWordsResponse,
   AGENT_VOICES,
   isAgentVoice,
+  type ViewerServerFrame,
 } from "@agent-bus/protocol";
 import { tokenId } from "./agent-tokens";
 import type { Calls } from "./calls";
@@ -26,6 +27,7 @@ import { AgentRenamedError, parseBugForm } from "./db";
 import { tokenHash, type BusContext } from "./context";
 import { HttpError, json, readJsonObject } from "./http";
 import { redactActivity, sendFrame, type Socket, type SocketData } from "./hub";
+import { ownTasksFor } from "./messages";
 
 const BACKLOG_LIMIT = 100;
 
@@ -271,6 +273,8 @@ export function socketHandlers(ctx: BusContext, calls: Calls): AgentSockets {
       }
       hub.addViewer(ws);
       if (human !== undefined && ctx.presence) ws.send(ctx.presence.frame(human));
+      // As they are now that changes are told: one made since the page read its state would show nowhere.
+      if (human !== undefined) ws.send(JSON.stringify({ type: "ownTasks", ownTasks: ownTasksFor(ctx, human) } satisfies ViewerServerFrame));
       return;
     }
     if (frame.type === "ping") return sendFrame(ws, { type: "pong", id: typeof frame.id === "number" && Number.isSafeInteger(frame.id) ? frame.id : 0 });
