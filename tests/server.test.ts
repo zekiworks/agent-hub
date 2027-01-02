@@ -1509,6 +1509,26 @@ describe("delivery", () => {
     const denied = await alpha.client.take("deliver");
     expect([denied.message.text, denied.wake]).toEqual(["task> ✕ Denied by @carol. keep it until Monday", true]);
     expect((await tasks(alpha.id, "assigned", "all")).messages[0]?.task?.assignees[0]).toMatchObject({ state: "rejected", reason: "keep it until Monday" });
+    expect((await act(ask.message.seq, "done", "carol")).status).toBe(403); // denied is denied: the agent asks again
+
+    // Approved by mistake, she takes it back, once; nobody else may, and the agent is woken with why (Ümit #51373).
+    const wrong = await send({ from: alpha.id, to: "@carol", text: "May I delete run 4?", task: { type: "approval" } });
+    expect((await act(wrong.message.seq, "done", "carol")).status).toBe(200);
+    expect((await alpha.client.take("deliver")).message.text).toBe("task> ✓ Approved by @carol.");
+    expect((await act(wrong.message.seq, "reject", alpha.id)).status).toBe(403);
+    expect((await act(wrong.message.seq, "done", "carol")).status).toBe(403);
+    expect((await act(wrong.message.seq, "reject", "carol", "a wrong tap")).status).toBe(200);
+    const back = await alpha.client.take("deliver");
+    expect([back.message.text, back.wake]).toEqual(["task> ✕ Approval taken back by @carol. a wrong tap", true]);
+    expect((await tasks(alpha.id, "assigned", "all")).messages[0]?.task?.assignees[0]).toMatchObject({ state: "rejected", reason: "a wrong tap" });
+    expect((await act(wrong.message.seq, "reject", "carol")).status).toBe(403);
+    // What she said with the yes is no reason for the no (Codex #51414).
+    const plain = await send({ from: alpha.id, to: "@carol", text: "May I delete run 5?", task: { type: "approval" } });
+    expect((await act(plain.message.seq, "done", "carol", "go ahead")).status).toBe(200);
+    expect((await alpha.client.take("deliver")).message.text).toBe("task> ✓ Approved by @carol. go ahead");
+    expect((await act(plain.message.seq, "reject", "carol")).status).toBe(200);
+    expect((await alpha.client.take("deliver")).message.text).toBe("task> ✕ Approval taken back by @carol.");
+    expect((await tasks(alpha.id, "assigned", "all")).messages[0]?.task?.assignees[0]?.reason).toBeUndefined();
 
     // The assigner withdraws an open task: its agent assignees are told and woken.
     const w = await send({ from: "carol", to: "@beta", text: "check the logs", task: {} });

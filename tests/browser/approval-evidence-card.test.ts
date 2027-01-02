@@ -346,3 +346,25 @@ browserTest("an agent on the requester's machine credential is shown apart from 
     quill.close();
   }
 }, 60_000);
+
+browserTest("taken back in the room, where its reviews are not shown, they are not recorded as seen (Codex #51414)", async () => {
+  await report(sha(12));
+  await owl.connection.reviewCommit(bug, { repo: REPO, commit: sha(12), verdict: "approved", reason: "Reads right" });
+  const seq = (await ink.connection.write({ to: "@@shop" }, "@maya May I merge the twelfth?", { wake: [], task: { type: "approval", evidence: { bug, repo: REPO, commit: sha(12) } } })).message.seq;
+  const { page, context, errors } = await openSite(hub, { human: "maya", hash: `#/c/${room}`, width: 1400 });
+  try {
+    const at = page.locator(`#message-list > .msg[data-seq="${seq}"]`);
+    await at.getByText("Reads right", { exact: false }).waitFor({ timeout: 10_000 });
+    await at.getByRole("button", { name: "✓ Approve" }).click();
+    await at.getByRole("button", { name: "Take back", exact: true }).click({ timeout: 5000 });
+    expect(await at.locator(".task-evidence").count()).toBe(0);
+    await at.getByRole("button", { name: "✕ Take back" }).click();
+    await at.getByText("@maya: denied").waitFor({ timeout: 5000 });
+    const { decisions } = (await (await fetch(`${hub.url}/api/tasks/${seq}/evidence`, { headers: hub.as("maya") })).json()) as ApprovalEvidenceStatus;
+    expect(decisions).toMatchObject([{ action: "done", reviews: [{ by: owl.id, verdict: "approved" }] }, { action: "reject" }]);
+    expect(decisions.at(-1)!.reviews).toBeUndefined();
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);

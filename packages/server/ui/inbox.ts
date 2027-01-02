@@ -628,23 +628,30 @@ export function taskStates(task: Task): HTMLElement {
 
 /**
  * An open approval or task for me, answered under its own message (Ümit #49552; a task, Can #51211): what an approval is
- * asked for, ✓ Approve and ✕ Deny, or ✓ Done and ✕ Reject, as on its card. A bug has them on its page. Kept while it stays as it is, so that a redraw of the room does not take a reason being written.
+ * asked for, ✓ Approve and ✕ Deny, or ✓ Done and ✕ Reject, as on its card. A bug has them on its page. One I approved has
+ * "Take back" (mayTakeBack). Kept while it stays as it is, so that a redraw of the room does not take a reason being
+ * written.
  */
 export function taskButtons(message: Message): HTMLElement | undefined {
   const mine = message.task && !message.task.bug && !message.deletedAt ? message.task.assignees.find((a) => a.id === state.me) : undefined;
-  if (!mine || (mine.state !== "open" && mine.state !== "accepted")) {
+  const back = mayTakeBack(message);
+  if (!mine || (mine.state !== "open" && mine.state !== "accepted" && !back)) {
     buttonRows.delete(message.seq);
     return undefined;
   }
   const old = buttonRows.get(message.seq);
-  if (old) return old;
+  if (old && old.classList.contains("msg-takeback") === back) return old;
   const card = renderCard(message, undefined, { as: "mine", full: true, inRoom: true });
-  const row = h("div", "msg-decide");
+  const row = h("div", `msg-decide${back ? " msg-takeback" : ""}`);
   row.append(...card.querySelectorAll<HTMLElement>(":scope > .task-evidence, :scope > .inbox-actions"));
   buttonRows.set(message.seq, row);
   return row;
 }
 const buttonRows = new Map<number, HTMLElement>();
+
+/** An approval I gave, by mistake perhaps (Ümit #51373): the Hub says whether it can be taken back, not once a tool ran. */
+const mayTakeBack = (message: Message): boolean =>
+  message.task?.type === "approval" && message.task.assignees.some((a) => a.id === state.me && a.state === "done") && (message.ext?.task?.allowed[state.me] ?? []).includes("reject");
 
 /** The line under a task message in the conversation: "Approval · @can: open"; a bug's: "Bug · P1 · open · @alpha". */
 export function renderTaskBadge(message: Message): HTMLElement | null {
@@ -729,6 +736,9 @@ function renderCard(
     const deny = task.type === "approval" ? "✕ Deny" : task.bug ? "✕ Won't fix" : "✕ Reject";
     button(deny, task.bug ? "Close it as won't fix, saying why" : "Reject it, with a reason if you like", () => withReason("reject", deny));
   }
+  if (as === "mine" && mayTakeBack(message)) {
+    button("Take back", `Approved by mistake? @${message.from} is told at once; what was done already stays done`, () => withReason("reject", "✕ Take back"));
+  }
   // A bug's reporter closes it as won't fix rather than taking it back (the Bugs tab).
   if (as === "assigned" && !task.bug && task.assignees.some((a) => live(a.state))) {
     button("Withdraw", "Take the task back", () => withReason("withdraw", "Withdraw"));
@@ -743,9 +753,10 @@ function renderCard(
   actions.append(note);
   card.classList.toggle("inbox-unread", as === "mine" && mine?.readAt === undefined);
   const states = task.bug ? h("span", "task-states", message.ext?.task?.label.replace(/^Bug · /, "") ?? "") : taskStates(task);
+  // To take back in the room, what it was asked for is not shown, so its reviews do not count as seen (Codex #51414).
   // Whole on its own it is not drawn as its room draws it, which has this under the message.
   const check = opts.full && !opts.inRoom ? checkLines(message) : undefined;
-  card.append(head, text, ...(check ? [check] : []), ...(task.type === "approval" ? [renderEvidence(message, actions)] : []), states, actions);
+  card.append(head, text, ...(check ? [check] : []), ...(task.type === "approval" && !(opts.inRoom && mayTakeBack(message)) ? [renderEvidence(message, actions)] : []), states, actions);
   return card;
 }
 

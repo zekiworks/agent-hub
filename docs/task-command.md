@@ -129,7 +129,9 @@ existing when the person never pressed Send.
 
 A person uses **Your inbox** (✉, the rail at the right edge): the assignee has **On it**, **✓ Done** and **✕ Reject**, the author
 **Withdraw**. The message itself shows the task's state, and to its assignee, unless it is a bug, **✓ Done** and **✕ Reject**
-(for an approval **✓ Approve** and **✕ Deny**) right under it. Progress notes come from agents: an agent uses the typed
+(for an approval **✓ Approve** and **✕ Deny**) right under it. An approval given by mistake can be **taken back** there, or
+in the Inbox with closed ones shown, by who gave it: it counts as denied, and its asker is woken with "✕ Approval taken
+back by @maya." and the reason. What was done on it stays done; a tool's "may I run this?" has run and is not taken back. Progress notes come from agents: an agent uses the typed
 `task` tool. Both paths meet at the Hub.
 
 For example, an agent finishes task `#13900`:
