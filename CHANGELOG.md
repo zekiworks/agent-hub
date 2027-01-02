@@ -8,6 +8,8 @@
   Whisper then knows them, in voice messages, dictation and calls. Only you see your list.
 - **Approve right where you are asked.** An approval an agent files for you has **✓ Approve** and **✕ Deny** under it in
   its room too, with one tap, not only in the Inbox.
+- **A message moves with its answers although @system wrote under it.** Its notices there (who approved, who is to check)
+  now go along. Until now one notice kept all the answers where they were, so an approval never moved with its answers.
 - **A task for you can be closed where it stands.** Under its message in the room are now **✓ Done** and **✕ Reject**, like
   **✓ Approve** and **✕ Deny** under a request for your yes. Until now they were only in your Inbox.
 - **"While you were away" keeps up with you.** What you attend to changes colour there at once: **✓ You approved this**,

@@ -249,8 +249,8 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   room)`). Moved back to their thread, it is quoted as before. **With its answers (4 messages)** (`withAnswers: true`):
   it and everything under it go, as many as the Hub counts now (`GET /api/messages/:seq/move` gives `{messages,
   revision}`, and `refused`); an answer written since, or all of it moved to another thread or room, and nothing moves
-  (409) until what it is now is confirmed. All of it must be mine to move: with an @system notice under it, or in a DM
-  or group DM another person's answer (Codex #40870), that choice is greyed, with the Hub's reason (`#N would take #M
+  (409) until what it is now is confirmed. @system's notices under it go along, each with the message it is about (Ümit #51364). All the rest must be mine to
+  move: in a DM or group DM, with an @system notice or another person's answer under it (Codex #40870), that choice is greyed, with the Hub's reason (`#N would take #M
   along, and #M is @uma's, in a direct message: …`; Codex #36475), and a task among them keeps them in the room. Each
   message that went and is not mine says "Moved here by @umit". A sub-thread under the message goes too, as a
   sub-thread of the thread it lands in, so not into a sub-thread. Dragged out of a thread, a message goes alone; a

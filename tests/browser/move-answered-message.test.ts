@@ -175,7 +175,7 @@ for (const phone of [false, true]) {
   }, 60_000);
 }
 
-browserTest("on a phone, a move the Hub refuses still has its item, and the window says why: answers under a system notice, an agent's thread holding uma's message", async () => {
+browserTest("on a phone, answers go along with a system notice among them, and a move the Hub refuses still has its item, the window saying why: an agent's thread holding uma's message", async () => {
   const { here, root, answer, second } = await rooms("d");
   // jack naming a thread that has its title: @system notes it under his message.
   await jack.connection.titleThread(second, "Drawers").catch(() => undefined);
@@ -185,9 +185,9 @@ browserTest("on a phone, a move the Hub refuses still has its item, and the wind
   try {
     await page.locator("#message-scroll").getByText("Found the drawer").waitFor({ timeout: 10_000 });
     const dialog = await openMove(page, answer);
-    await dialog.getByText("Its answers stay: ").waitFor({ timeout: 10_000 });
-    expect(await dialog.getByText("Its answers stay: ").textContent()).toContain("@system's notices are not moved by hand");
-    expect(await dialog.getByRole("radio", { name: /With its answers/ }).isDisabled()).toBe(true);
+    const along = dialog.getByRole("radio", { name: /With its answers/ });
+    await along.waitFor({ timeout: 10_000 });
+    expect([await along.isEnabled(), await dialog.getByText("Its answers stay: ").count()]).toEqual([true, 0]);
     await dialog.getByRole("button", { name: "Close" }).click();
     await page.evaluate((hash) => (location.hash = hash), `#/c/${here}/t/${start}`);
     await page.locator("#message-scroll").getByText("I counted twice").waitFor({ timeout: 10_000 });
