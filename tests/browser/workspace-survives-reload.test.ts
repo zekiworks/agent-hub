@@ -340,8 +340,11 @@ browserTest("after one person signs out, the next one signed in in the same brow
 
     // Signed out on the account page, in this browser tab; then erin signs in in it.
     await page.goto(`${hub.url}/auth`);
+    // The page forgets the session, then loads again: erin signs in on the page after that.
+    const again = page.waitForEvent("load", { timeout: 10_000 });
     await page.locator("#auth-signout-btn").click({ timeout: 10_000 });
-    await page.waitForFunction(() => localStorage.getItem("agent-bus.session") === null);
+    await again;
+    expect(await page.evaluate(() => localStorage.getItem("agent-bus.session"))).toBeNull();
     await signIn(page, "erin");
     await page.goto(`${hub.url}/`);
     await page.locator("#ws-rail [data-ext]").first().waitFor({ timeout: 10_000 });
