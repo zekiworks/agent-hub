@@ -103,6 +103,18 @@ browserTest("Only unread keeps a room with a task for myself, on a Hub without t
     await room("garden").waitFor({ timeout: 10_000 });
     await own("done");
     await room("garden").waitFor({ state: "detached", timeout: 5000 });
+    // Done between the page's state and its connection, where no change is told.
+    await own("open");
+    await room("garden").waitFor({ timeout: 5000 });
+    await page.routeWebSocket(/\/ws\/viewer/, async (ws) => {
+      await Bun.sleep(1500);
+      await own("done");
+      ws.connectToServer();
+    });
+    await page.reload();
+    await room("start").waitFor({ state: "detached", timeout: 10_000 });
+    await Bun.sleep(3000);
+    expect(await room("garden").count()).toBe(0);
     await own("open");
     await room("garden").waitFor({ timeout: 5000 });
     await own("none");
