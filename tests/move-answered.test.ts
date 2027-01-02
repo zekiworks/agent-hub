@@ -366,14 +366,48 @@ test("without the choice named, a message answered in a thread is refused as bef
   expect(await read(under)).toMatchObject({ threadId: stays });
 });
 
-test("refused with nothing changed: a system notice or a task carried where it may not go, a notice itself, a room the mover is not in, an agent moving", async () => {
+test("an approval goes into another thread with its answers and @system's notices on it; out of a DM no notice goes, which can hold another person's reason (Ümit #51364)", async () => {
+  const { room, secret, older, root, last } = await scene(jack.id);
+  const ask = await say(jack.id, last, "@uma may I open it?", { task: { type: "approval", assignees: ["uma"] } });
+  const why = await say("uma", ask, "which vault?");
+  const its = await say(jack.id, why, "the old one");
+  expect((await postJson(bus, `/api/tasks/${ask}/reject`, { from: "uma", reason: "not today" })).status).toBe(200);
+  const notice = (await chain(room, root)).find((m) => m.from === "system" && m.text.includes("not today"))!.seq;
+  const seen = await count(ask);
+  expect(seen).toMatchObject({ messages: 4 });
+  expect(seen.refused).toBeUndefined();
+  expect((await move(ask, "carol", { intoThread: older, withAnswers: true, expectedRevision: seen.revision })).status).toBe(200);
+  for (const [seq, answers] of [[why, ask], [its, why], [notice, ask]] as const) expect(await read(seq)).toMatchObject({ conversationId: room, threadId: older, quote: { seq: answers }, movedBy: "carol" });
+  expect((await chain(room, root)).some((m) => [ask, why, its, notice].includes(m.seq))).toBe(false);
+
+  // A notice left behind by its own message, which moved alone, goes nowhere with what it stands under now (Codex #51379).
+  const parent = await say(jack.id, root, "about the vaults");
+  const alone = await say(jack.id, parent, "@uma may I paint it?", { task: { type: "approval", assignees: ["uma"] } });
+  expect((await postJson(bus, `/api/tasks/${alone}/reject`, { from: "uma", reason: "no-paint" })).status).toBe(200);
+  const denial = (await chain(room, root)).find((m) => m.from === "system" && m.text.includes("no-paint"))!.seq;
+  expect((await move(alone, "carol", { intoThread: older, withAnswers: false })).status).toBe(200);
+  const stays = `#${parent} would take #${denial} along, and #${denial} is @system's: @system's notices are not moved by hand`;
+  expect((await count(parent)).refused).toBe(stays);
+  expect(await statusAndError(await move(parent, "carol", { toConversationId: secret, withAnswers: true }))).toEqual([403, stays]);
+  expect(await read(denial)).toMatchObject({ conversationId: room, threadId: root, quote: { seq: alone } });
+
+  const talk = (await send({ from: "carol", to: "@uma", text: "hi" })).conversationId;
+  const side = (await send({ from: "carol", conversationId: talk, text: "side topic" })).seq;
+  await title(side, "Side");
+  const mine = (await send({ from: "carol", conversationId: talk, text: "@uma please post the letter", task: { type: "task", assignees: ["uma"] } })).seq;
+  expect((await postJson(bus, `/api/tasks/${mine}/reject`, { from: "uma", reason: "umas-secret" })).status).toBe(200);
+  const held = (await chain(talk, mine)).find((m) => m.from === "system")!.seq;
+  const reason = `#${mine} would take #${held} along, and #${held} is @system's: @system's notices are not moved by hand`;
+  expect((await count(mine)).refused).toBe(reason);
+  expect(await statusAndError(await move(mine, "carol", { intoThread: side, withAnswers: true }))).toEqual([403, reason]);
+});
+
+test("refused with nothing changed: a task carried where it may not go, a system notice itself, a room the mover is not in, an agent moving", async () => {
   const { room, secret, older, root, question, answer, first, second, third, last } = await scene(jack.id);
   // An agent titling a titled thread has @system note it under the message (a notice in the chain).
   expect((await postJson(bus, `/api/messages/${second}/title`, { from: jack.id, title: "Elsewhere" })).status).toBe(409);
   const notice = (await chain(room, root)).find((m) => m.from === "system")!.seq;
-  const reason = `#${answer} would take #${notice} along, and #${notice} is @system's: @system's notices are not moved by hand`;
-  expect((await count(answer)).refused).toBe(reason);
-  expect(await statusAndError(await move(answer, "carol", { toConversationId: secret, withAnswers: true }))).toEqual([403, reason]);
+  expect((await count(answer)).refused).toBeUndefined();
   expect((await move(notice, "carol", { intoThread: older })).status).toBe(403);
   // A task among the answers: into another thread of its room, not to another room.
   const ask = await say(jack.id, last, "@carol may I open it?", { task: { type: "approval", assignees: ["carol"] } });

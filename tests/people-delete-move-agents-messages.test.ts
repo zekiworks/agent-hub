@@ -45,7 +45,7 @@ const said = async (by: Agent, text: string, task?: Record<string, unknown>): Pr
   (await send({ from: by.id, to: "@@shop", text, wake: [], ...(task ? { task } : {}) })).message.seq;
 
 const del = (seq: number, from: string): Promise<Response> => postJson(bus, `/api/messages/${seq}/delete`, { from });
-const moveTo = (seq: number, from: string, body: { intoThread?: number; toConversationId?: string }): Promise<Response> =>
+const moveTo = (seq: number, from: string, body: { intoThread?: number; toConversationId?: string; withAnswers?: boolean }): Promise<Response> =>
   postJson(bus, `/api/messages/${seq}/move`, { from, ...body });
 const statusAndText = async (res: Response): Promise<[number, string]> => [res.status, await res.text()];
 
@@ -197,7 +197,7 @@ test("refused (403, saying why): deleting another person's message, an agent's a
   expect((await getJson<{ message: Message }>(bus, `/api/messages/${its}`, "carol")).message.text).toBe("alpha's count");
 });
 
-test("an agent's message with @system's notice under it does not take the notice along, into a thread or to another room; nothing moves (Codex #36475)", async () => {
+test("an agent's message takes @system's notice under it along, into a thread and to another room; the notice alone does not move (Ümit #51364)", async () => {
   const stock = (await send({ from: "carol", to: "@@stock", text: "the stock room" })).conversation.id;
   expect((await postJson(bus, `/api/conversations/${stock}/members`, { from: "carol", ids: [alpha.id, beta.id] })).status).toBe(200);
   const root = (await send({ from: "carol", conversationId: stock, text: "counts" })).message.seq;
@@ -214,15 +214,16 @@ test("an agent's message with @system's notice under it does not take the notice
   }
   expect(notice).toBeNumber();
 
-  for (const body of [{ intoThread: root }, { toConversationId: lab }]) {
-    const [status, text] = await statusAndText(await moveTo(loose, "carol", body));
-    expect([status, text]).toEqual([403, expect.stringContaining(`#${loose} would take #${notice} along, and #${notice} is @system's`)]);
-  }
-  const after = await messages();
-  expect(after.filter((m) => m.seq === loose || m.seq === notice).map((m) => [m.seq, m.conversationId, m.threadId, m.quote?.seq, m.movedBy])).toEqual([
-    [loose, stock, undefined, undefined, undefined],
-    [notice, stock, loose, loose, undefined],
-  ]);
+  expect((await moveTo(notice!, "carol", { intoThread: root })).status).toBe(403);
+  const read = async (seq: number) => {
+    const { message } = await getJson<{ message: Message }>(bus, `/api/messages/${seq}`, "carol");
+    return [message.conversationId, message.threadId, message.quote?.seq, message.movedBy];
+  };
+  expect((await moveTo(loose, "carol", { intoThread: root })).status).toBe(200);
+  expect([await read(loose), await read(notice!)]).toEqual([[stock, root, root, "carol"], [stock, root, loose, "carol"]]);
+  expect((await moveTo(loose, "carol", { toConversationId: lab, withAnswers: true })).status).toBe(200);
+  expect([await read(loose), await read(notice!)]).toEqual([[lab, undefined, undefined, "carol"], [lab, loose, loose, "carol"]]);
+  expect((await messages()).some((m) => m.seq === loose || m.seq === notice)).toBe(false);
 });
 
 test("an agent's message a person moved says so where it is now, on the website's data and to agents reading it, without where it was (Codex #36475)", async () => {

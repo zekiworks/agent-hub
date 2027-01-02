@@ -1283,13 +1283,20 @@ function othersMessageRefusal(writer: { id: string; kind: string }, message: Mes
 }
 
 /**
- * Why `what` ("#12", "The thread #12") may not take the messages `carried` along (Codex #36475), or undefined when it
- * may: all of them `writer`'s, or theirs to move by the same rule (othersMessageRefusal).
+ * Why `what` ("#12", "The thread #12"), whose first message is `root`, may not take the rest of `chain` along (Codex
+ * #36475), or undefined when it may: all of them `writer`'s, or theirs to move by the same rule (othersMessageRefusal). @system's notices on a message
+ * that moves go with it (Ümit #51364: an approval always has some, so it never went with its answers), but not out of a
+ * direct message or within it: a notice can hold another person's words there, as the reason for a Deny. Nor one whose
+ * own message is not going (left behind when that one moved alone, db.leaveAnswers): a task's stays in its room as the
+ * task does (Codex #51379).
  */
-function carriedRefusal(ctx: BusContext, writer: { id: string; kind: string }, what: string, carried: readonly number[], source: Conversation, act: "move" | "move thread"): string | undefined {
-  for (const n of carried) {
+function carriedRefusal(ctx: BusContext, writer: { id: string; kind: string }, what: string, root: number, chain: readonly number[], source: Conversation, act: "move" | "move thread"): string | undefined {
+  for (const n of chain) {
+    if (n === root) continue;
     const message = ctx.db.getMessage(n);
     if (!message || message.from === writer.id) continue;
+    const about = message.from === SYSTEM_AGENT_ID ? message.quote?.seq : undefined;
+    if (act === "move" && about !== undefined && chain.includes(about) && !isPrivateTalk(source)) continue;
     const refused = othersMessageRefusal(writer, message, source, act);
     if (refused) return `${what} would take #${n} along, and ${refused}`;
   }
@@ -1479,7 +1486,7 @@ function checkedTitle(value: unknown, field: string): string {
  * An answered one goes as `withAnswers` says (Ümit #40716: she had answered an agent's message inside a long thread,
  * and could not move it). False: alone; its answers stay in their thread, in place, their quotes saying that it moved
  * (db.leaveAnswers). True: everything under it goes too, all of it or nothing: only what the mover may move (Codex
- * #36475: not @system's notices, nor another person's words in a DM), and, with `expectedRevision`, exactly what the
+ * #36475: not another person's words in a DM), @system's notices along with what they are about, and, with `expectedRevision`, exactly what the
  * window counted, from where it showed it (moveSummary; else 409). Without `withAnswers`, as before there was a choice:
  * a loose message's answers (agents'; a person's would make it a thread) go with it, and one answered in a thread is
  * refused.
@@ -1525,7 +1532,7 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
   }
   // My own loose message moved without the choice takes everything along, as it always did.
   if (withAnswers || (others && withAnswers === undefined)) {
-    const refused = carriedRefusal(ctx, writer, `#${seq}`, answers, conversation, "move");
+    const refused = carriedRefusal(ctx, writer, `#${seq}`, seq, chain, conversation, "move");
     if (refused) throw new HttpError(403, refused);
   }
   if (message.deletedAt) throw new HttpError(409, `#${seq} is deleted`);
@@ -1677,8 +1684,7 @@ function threadMoveRefusal(ctx: BusContext, writer: { id: string; kind: string }
     }
   }
   if (root.fromKind !== "agent" || root.from === writer.id) return undefined;
-  const carried = chain.filter((n) => n !== root.seq);
-  return othersMessageRefusal(writer, root, source, "move thread") ?? carriedRefusal(ctx, writer, `The thread #${root.seq}`, carried, source, "move thread");
+  return othersMessageRefusal(writer, root, source, "move thread") ?? carriedRefusal(ctx, writer, `The thread #${root.seq}`, root.seq, chain, source, "move thread");
 }
 
 /**
@@ -1696,7 +1702,7 @@ export function moveSummary(ctx: BusContext, seq: number, reader: Reader, act: "
   const refused =
     act === "move thread"
       ? threadMoveRefusal(ctx, reader, root, conversation, chain)
-      : carriedRefusal(ctx, reader, `#${seq}`, chain.filter((n) => n !== seq), conversation, act);
+      : carriedRefusal(ctx, reader, `#${seq}`, seq, chain, conversation, act);
   return { ...threadSummary(root, chain), ...(refused ? { refused } : {}) };
 }
 
