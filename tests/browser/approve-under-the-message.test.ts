@@ -104,6 +104,64 @@ browserTest("an approval filed as a task is decided under its message", async ()
   }
 }, 60_000);
 
+for (const phone of [false, true]) {
+  browserTest(`while she writes why, only the reason's own Deny and Cancel are there, and Enter denies (Ümit #51373; ${phone ? "phone" : "desktop"})`, async () => {
+    const seq = await ask(`@maya May I leave three models out${phone ? ", again" : ""}?`, { task: { type: "approval" } });
+    const { page, context, errors } = await openSite(hub, { human: "maya", phone, hash: `#/c/${room}` });
+    try {
+      const at = row(page, seq);
+      const shown = () => at.locator(".msg-decide button:visible").evaluateAll((all) => all.map((b) => b.textContent?.trim()).filter((text) => text && /[a-z]/i.test(text)));
+      await at.getByRole("button", { name: "✕ Deny" }).click({ timeout: 10_000 });
+      await at.getByLabel(/^Why\?/).fill("they stay in");
+      expect(await shown()).toEqual(["✕ Deny", "Cancel"]);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/deny-${phone ? "phone" : "desktop"}.png` });
+      await at.getByRole("button", { name: "Cancel" }).click();
+      expect(await shown()).toEqual(["✓ Approve", "✕ Deny"]);
+      await at.getByRole("button", { name: "✕ Deny" }).click();
+      await at.getByLabel(/^Why\?/).fill("they stay in");
+      await page.keyboard.press("Enter");
+      await at.getByText("@maya: denied (they stay in)").waitFor({ timeout: 5000 });
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  }, 60_000);
+}
+
+browserTest("while her Deny is on its way nothing else can be pressed or written, and refused it can be sent again (Codex #51387)", async () => {
+  const seq = await ask("@maya May I sell the piano?", { task: { type: "approval" } });
+  const { page, context, errors } = await openSite(hub, { human: "maya", phone: true, hash: `#/c/${room}` });
+  try {
+    const at = row(page, seq);
+    let sent = 0;
+    const held = Promise.withResolvers<void>();
+    await page.route(`**/api/tasks/${seq}/reject`, async (route) => {
+      if (++sent > 1) return route.continue();
+      await held.promise;
+      await route.fulfill({ status: 503, json: { error: "busy" } });
+    });
+    await at.getByRole("button", { name: "✕ Deny" }).click({ timeout: 10_000 });
+    const why = at.getByLabel(/^Why\?/);
+    await why.fill("she plays it");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction((n) => document.querySelector<HTMLElement>(`.msg[data-seq="${n}"] .inbox-reason`)?.inert, seq, { timeout: 5000 });
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("x");
+    const cancel = at.locator(".inbox-reason .inbox-btn", { hasText: "Cancel" });
+    expect(await cancel.isDisabled()).toBe(true);
+    await cancel.click({ force: true });
+    expect([sent, await at.locator(".inbox-btn:visible", { hasText: "Approve" }).count()]).toEqual([1, 0]);
+    held.resolve();
+    await at.getByText(/^Not saved: /).waitFor({ timeout: 5000 });
+    expect(await why.inputValue()).toBe("she plays it");
+    await at.locator(".inbox-reason").getByRole("button", { name: "✕ Deny" }).click();
+    await at.getByText("@maya: denied (she plays it)").waitFor({ timeout: 5000 });
+    expect(errors.filter((error) => !error.includes("503"))).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
 browserTest("a task for her is marked done or rejected under its message, one for somebody else and a bug are not (Can #51211)", async () => {
   const task = { task: { type: "task" } };
   const card = await ask("@maya please add a card at the printer's.", task);
