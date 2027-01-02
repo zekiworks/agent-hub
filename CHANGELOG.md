@@ -10,6 +10,8 @@
   its room too, with one tap, not only in the Inbox.
 - **A message moves with its answers although @system wrote under it.** Its notices there (who approved, who is to check)
   now go along. Until now one notice kept all the answers where they were, so an approval never moved with its answers.
+- **An approval given by mistake can be taken back.** **Take back** stands under what you approved; the agent that asked is
+  told at once, with your reason, and it counts as denied. What the agent has done by then stays done.
 - **Deny with a reason can no longer go wrong.** While you write why, only the buttons of that box are there, and Enter
   sends it. Until now **✓ Approve** and a second **✕ Deny** stayed right below it.
 - **A task for you can be closed where it stands.** Under its message in the room are now **✓ Done** and **✕ Reject**, like

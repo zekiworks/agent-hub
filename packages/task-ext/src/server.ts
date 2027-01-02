@@ -283,6 +283,8 @@ function draw(author: string, task: Task): ExtensionAnnotation {
   for (const assignee of open) {
     allowed[assignee.id] = assignee.state === "open" ? ["accept", "done", "reject", "read"] : ["progress", "done", "reject", "read"];
   }
+  // An approval given by mistake can be taken back by who gave it (Ümit #51373).
+  if (task.type === "approval") for (const { id, state } of task.assignees) if (state === "done") allowed[id] = ["reject"];
   if (open.length > 0) allowed[author] = [...new Set([...(allowed[author] ?? []), "cancel"] )];
   const state = open.length > 0 ? "open" : task.assignees.every((assignee) => assignee.state === "done") ? "done" : "closed";
   return {
@@ -527,7 +529,8 @@ function act(action: string, value: ActionBody): ActionAnswer {
     mine.readAt ??= now;
   } else if (action === "accept" || action === "progress" || action === "done" || action === "reject") {
     if (!mine) throw Object.assign(new Error(`#${value.seq} is not assigned to @${value.caller.id}`), { status: 403 });
-    if (!live(mine.state)) throw Object.assign(new Error(`#${value.seq} is already ${mine.state} for @${value.caller.id}`), { status: 409 });
+    const takenBack = action === "reject" && task.type === "approval" && mine.state === "done";
+    if (!live(mine.state) && !takenBack) throw Object.assign(new Error(`#${value.seq} is already ${mine.state} for @${value.caller.id}`), { status: 409 });
     if (action === "accept") {
       if (mine.state === "accepted") throw Object.assign(new Error(`#${value.seq} is already accepted`), { status: 409 });
       mine.state = "accepted";
@@ -540,9 +543,11 @@ function act(action: string, value: ActionBody): ActionAnswer {
       mine.state = action === "done" ? "done" : "rejected";
       mine.at = now;
       mine.readAt ??= now;
+      // Taken back without one, what was said with the yes is no reason for the no (Codex #51414).
       if (reason) mine.reason = reason;
+      else delete mine.reason;
       // An approval's notice in its buttons' words (Ümit #32718: Maya taps ✓ Approve; "Done by @maya" read oddly).
-      const [yes, no] = task.type === "approval" ? ["Approved", "Denied"] : ["Done", "Rejected"];
+      const [yes, no] = task.type === "approval" ? ["Approved", takenBack ? "Approval taken back" : "Denied"] : ["Done", "Rejected"];
       notice = {
         text: action === "done" ? `✓ ${yes} by @${value.caller.id}.${reason ? ` ${reason}` : ""}` : `✕ ${no} by @${value.caller.id}.${reason ? ` ${reason}` : ""}`,
         wake: [row.author],
@@ -550,6 +555,16 @@ function act(action: string, value: ActionBody): ActionAnswer {
     }
   } else throw Object.assign(new Error(`Unknown task action "${action}"`), { status: 404 });
   const next = draw(row.author, task);
+  // A yes can be taken back from when it is given, but not a tool's "may I run this?" (the Hub names its decision, `op`),
+  // which has run; and one that could not stays so whatever comes after, a late "read", say. Here, where every answer,
+  // also one looked up later, and the Inbox's copy come from (Codex #51414, #51425).
+  if (task.type === "approval") {
+    for (const { id, state } of task.assignees) {
+      if (state !== "done") continue;
+      const given = id === value.caller.id && action === "done";
+      if (given ? op : !annotation.allowed[id]?.includes("reject")) next.allowed[id] = next.allowed[id]!.filter((step) => step !== "reject");
+    }
+  }
   const message = JSON.parse(row.message_json) as Message;
   message.ext = { ...(message.ext ?? {}), task: next };
   message.task = task;

@@ -162,6 +162,29 @@ browserTest("while her Deny is on its way nothing else can be pressed or written
   }
 }, 60_000);
 
+browserTest("an approval given by mistake is taken back under its message, with why, and is denied then (Ümit #51373)", async () => {
+  const seq = await ask("@maya May I leave them all out?", { task: { type: "approval" } });
+  const { page, context, errors } = await openSite(hub, { human: "maya", phone: true, hash: `#/c/${room}` });
+  try {
+    const at = row(page, seq);
+    await at.getByRole("button", { name: "✓ Approve" }).click({ timeout: 10_000 });
+    await at.getByText("@maya: approved").waitFor({ timeout: 5000 });
+    const back = at.getByRole("button", { name: "Take back", exact: true });
+    await back.waitFor({ timeout: 5000 });
+    expect(await at.getByText("Not tied to a commit.").count()).toBe(0);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/takeback.png` });
+    await back.click();
+    await at.getByLabel(/^Why\?/).fill("a wrong tap");
+    await at.getByRole("button", { name: "✕ Take back" }).click();
+    await at.getByText("@maya: denied (a wrong tap)").waitFor({ timeout: 5000 });
+    await page.locator("#message-list > .msg", { hasText: "Approval taken back by @maya. a wrong tap" }).waitFor({ timeout: 5000 });
+    expect(await at.locator(".msg-decide").count()).toBe(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
 browserTest("a task for her is marked done or rejected under its message, one for somebody else and a bug are not (Can #51211)", async () => {
   const task = { task: { type: "task" } };
   const card = await ask("@maya please add a card at the printer's.", task);

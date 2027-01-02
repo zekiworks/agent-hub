@@ -116,7 +116,7 @@ const asked = async (body: PermissionRequestBody = request()): Promise<Permissio
 const status = async (id: string, token = TOKEN) => fetch(`${hub.url}/api/permissions/${id}/status`, { headers: { "X-Agent-Token": token } });
 const stateOf = async (id: string): Promise<PermissionStatus> => (await (await status(id)).json()) as PermissionStatus;
 const detail = (seq: number, headers: Record<string, string>) => fetch(`${hub.url}/api/permissions?task=${seq}`, { headers });
-const decide = (seq: number, action: "done" | "reject", person: string, extra: Record<string, unknown> = {}) =>
+const decide = (seq: number, action: "done" | "reject" | "read", person: string, extra: Record<string, unknown> = {}) =>
   fetch(`${hub.url}/api/tasks/${seq}/${action}`, { method: "POST", headers: { "Content-Type": "application/json", ...hub.as(person) }, body: JSON.stringify({ from: person, ...extra }) });
 const message = async (seq: number): Promise<Message> => (await agent.connection.message(seq)).message;
 const raw = <T>(work: (db: Database) => T): T => {
@@ -224,6 +224,7 @@ test("the Tasks service slow: not confirmed, kept taken, then settled from what 
   expect(faults.loseDone).toBe(0);
   expect(await stateOf(lost.id)).toEqual({ id: lost.id, state: "allowed", by: "maya" });
   expect((await message(lost.seq)).task?.assignees[0]?.state).toBe("done");
+  expect([await mayDo(slow.seq), await mayDo(lost.seq)]).toEqual([[[], []], [[], []]]);
 }, 30_000);
 
 test("an interrupted decision settles from the approval; an expiry while Tasks is away withdraws the approval once it is back", async () => {
@@ -366,6 +367,9 @@ test("answers lost after Tasks made them: a ✓ whose both answers were lost is 
   faults.loseDone = 2;
   expect((await decide(kept.seq, "done", "maya", { permission_id: kept.id })).status).toBe(502);
   expect((await stateOf(kept.id)).state).toBe("deciding");
+  // Her Inbox says meanwhile that she has read it (Codex #51425).
+  expect((await decide(kept.seq, "read", "maya")).status).toBe(200);
+  expect(await mayDo(kept.seq)).toEqual([[], []]);
   await until(async () => (await stateOf(kept.id)).state === "allowed", 12_000);
   expect((await message(kept.seq)).task?.assignees[0]?.state).toBe("done");
   // Too late for the hook: never an Allow; the approval shows it was approved, with why nothing came of it.
@@ -383,6 +387,7 @@ test("answers lost after Tasks made them: a ✓ whose both answers were lost is 
   await until(tooLate, 8000);
   expect((await message(late.seq)).task?.assignees[0]?.state).toBe("done");
   expect(await tooLate()).toBe(true);
+  expect([await mayDo(kept.seq), await mayDo(late.seq)]).toEqual([[[], []], [[], []]]);
   // A withdrawal made by Tasks whose answer was lost: found again (the same one), the approval withdrawn in both.
   faults.loseCancel = 1;
   const away = await asked(request({ waitMs: 1000 }));
@@ -390,6 +395,12 @@ test("answers lost after Tasks made them: a ✓ whose both answers were lost is 
   expect(faults.loseCancel).toBe(0);
   expect((await stateOf(away.id)).state).toBe("expired");
 }, 60_000);
+
+/** What maya may still do with approval `seq`, by its message and by her Inbox's copy: nothing once a tool ran (Codex #51414). */
+const mayDo = async (seq: number): Promise<string[][]> => {
+  const { messages } = (await (await fetch(`${hub.url}/api/tasks?box=mine&state=all`, { headers: hub.as("maya") })).json()) as { messages: Message[] };
+  return [await message(seq), messages.find((m) => m.seq === seq)].map((m) => m!.ext!.task!.allowed.maya ?? []);
+};
 
 const tooLateNotes = async (seq: number) =>
   (await agent.connection.history({ conversationId: (await message(seq)).conversationId }, 200, false)).messages.filter(

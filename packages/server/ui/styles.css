@@ -2225,6 +2225,18 @@ button:disabled {
   gap: 8px;
   margin-top: 8px;
 }
+/* Under every approval I gave: small, until it is asked for. */
+.msg-takeback {
+  margin-top: 2px;
+}
+.msg-takeback > .inbox-actions > .inbox-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  text-decoration: underline;
+}
 .msg-decide > .task-evidence {
   flex: 1 1 100%;
 }
