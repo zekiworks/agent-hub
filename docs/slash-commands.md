@@ -13,7 +13,7 @@ is in [extensions.md](extensions.md).
 | Command | `/task @member… text`, submitted in an existing conversation; the message box's tooltip shows the usage | the extension, when it is submitted |
 | Proposal | the proposed message in the box, sent with Send | the person |
 | Annotation | the task's state on the message ("Task · open · @webapp") | the extension, on each action |
-| Actions | **On it**, **✓ Done**, **✕ Reject** and **Withdraw** in Your inbox; the agents' typed `task` tool | the extension, checked by the Hub |
+| Actions | **On it**, **✓ Done**, **✕ Reject** and **Withdraw** in Your inbox, **✓ Done** and **✕ Reject** also under the message; the agents' typed `task` tool | the extension, checked by the Hub |
 | Inbox lists | **For me** and **Assigned by me** in the existing ✉ Inbox | the extension, through the Hub |
 | Notices | "task> Done by @webapp" as a reply from `@system` | the extension |
 

@@ -627,24 +627,24 @@ export function taskStates(task: Task): HTMLElement {
 }
 
 /**
- * An open approval for me, decided under its own message (Ümit #49552): what it is asked for, ✓ Approve and ✕ Deny, as
- * on its card. Kept while it stays as it is, so that a redraw of the room does not take a reason being written.
+ * An open approval or task for me, answered under its own message (Ümit #49552; a task, Can #51211): what an approval is
+ * asked for, ✓ Approve and ✕ Deny, or ✓ Done and ✕ Reject, as on its card. A bug has them on its page. Kept while it stays as it is, so that a redraw of the room does not take a reason being written.
  */
-export function approvalButtons(message: Message): HTMLElement | undefined {
-  const mine = message.task?.type === "approval" && !message.deletedAt ? message.task.assignees.find((a) => a.id === state.me) : undefined;
+export function taskButtons(message: Message): HTMLElement | undefined {
+  const mine = message.task && !message.task.bug && !message.deletedAt ? message.task.assignees.find((a) => a.id === state.me) : undefined;
   if (!mine || (mine.state !== "open" && mine.state !== "accepted")) {
-    approvals.delete(message.seq);
+    buttonRows.delete(message.seq);
     return undefined;
   }
-  const old = approvals.get(message.seq);
+  const old = buttonRows.get(message.seq);
   if (old) return old;
   const card = renderCard(message, undefined, { as: "mine", full: true, inRoom: true });
   const row = h("div", "msg-decide");
   row.append(...card.querySelectorAll<HTMLElement>(":scope > .task-evidence, :scope > .inbox-actions"));
-  approvals.set(message.seq, row);
+  buttonRows.set(message.seq, row);
   return row;
 }
-const approvals = new Map<number, HTMLElement>();
+const buttonRows = new Map<number, HTMLElement>();
 
 /** The line under a task message in the conversation: "Approval · @can: open"; a bug's: "Bug · P1 · open · @alpha". */
 export function renderTaskBadge(message: Message): HTMLElement | null {
@@ -656,7 +656,7 @@ export function renderTaskBadge(message: Message): HTMLElement | null {
 }
 
 /** A task's card: in the Inbox, of its box; `as`, `full` (its whole text), `after` (a step done) and `leave` (↩ went to
- * its conversation) for one shown on its own (openTask); `inRoom`: only to decide it, under its message (approvalButtons). */
+ * its conversation) for one shown on its own (openTask); `inRoom`: only to decide it, under its message (taskButtons). */
 function renderCard(
   message: Message,
   conversation: Conversation | undefined,

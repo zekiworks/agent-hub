@@ -1,6 +1,7 @@
 // Approving where the message is (Ümit #49552): an approval an agent files for me has ✓ Approve and ✕ Deny under it in its
 // room, as in my Inbox, and one tap decides it. Only a filed one: what a message says in words is never taken for a
 // request (Can #50555: "a host with permission to …. Which path do you mean?" had the buttons).
+// A task for me has ✓ Done and ✕ Reject there (Can #51211: "there is no approve button").
 // The Inbox shows a message with the same icons as its room, in sight (Ümit #49553).
 import { afterAll, beforeAll, expect } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -97,6 +98,33 @@ browserTest("an approval filed as a task is decided under its message", async ()
     await why.fill("it is still used");
     await row(page, no).locator(".inbox-reason").getByRole("button", { name: "✕ Deny" }).click();
     await row(page, no).getByText("@maya: denied (it is still used)").waitFor({ timeout: 5000 });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("a task for her is marked done or rejected under its message, one for somebody else and a bug are not (Can #51211)", async () => {
+  const task = { task: { type: "task" } };
+  const card = await ask("@maya please add a card at the printer's.", task);
+  const pay = await ask("@maya please pay the plumber.", task);
+  const his = await ask("@bob please feed the owl.", task);
+  const bug = (await post(hub, "/api/messages", "bob", { from: "bob", conversationId: room, text: "The door squeaks.", task: { type: "bug", assignees: ["maya"] } })).message.seq;
+  const { page, context, errors } = await openSite(hub, { human: "maya", hash: `#/c/${room}` });
+  try {
+    const done = row(page, card).getByRole("button", { name: "✓ Done" });
+    await done.waitFor({ timeout: 10_000 });
+    expect(await row(page, card).getByRole("button", { name: /Approve|Deny/ }).count()).toBe(0);
+    await row(page, bug).waitFor();
+    for (const seq of [his, bug]) expect([seq, await row(page, seq).locator(".msg-decide").count()]).toEqual([seq, 0]);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/task.png` });
+    await done.click();
+    await row(page, card).getByText("@maya: done").waitFor({ timeout: 5000 });
+    expect(await row(page, card).locator(".msg-decide").count()).toBe(0);
+    await row(page, pay).getByRole("button", { name: "✕ Reject" }).click();
+    await row(page, pay).getByLabel(/^Why\?/).fill("Bob has paid");
+    await row(page, pay).locator(".inbox-reason").getByRole("button", { name: "✕ Reject" }).click();
+    await row(page, pay).getByText("@maya: rejected (Bob has paid)").waitFor({ timeout: 5000 });
     expect(errors).toEqual([]);
   } finally {
     await context.close();
