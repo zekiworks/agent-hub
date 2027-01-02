@@ -10,6 +10,8 @@
   its room too, with one tap, not only in the Inbox.
 - **A message moves with its answers although @system wrote under it.** Its notices there (who approved, who is to check)
   now go along. Until now one notice kept all the answers where they were, so an approval never moved with its answers.
+- **Deny with a reason can no longer go wrong.** While you write why, only the buttons of that box are there, and Enter
+  sends it. Until now **✓ Approve** and a second **✕ Deny** stayed right below it.
 - **A task for you can be closed where it stands.** Under its message in the room are now **✓ Done** and **✕ Reject**, like
   **✓ Approve** and **✕ Deny** under a request for your yes. Until now they were only in your Inbox.
 - **"While you were away" keeps up with you.** What you attend to changes colour there at once: **✓ You approved this**,

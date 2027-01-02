@@ -8873,6 +8873,10 @@ ul.md-list ul.md-list { list-style: circle; }
   gap: 6px;
   margin-top: 6px;
 }
+/* Until it is sent or cancelled, ✓ Approve, ✕ Deny and the rest below it are away (Ümit #51373). */
+.inbox-reason + .inbox-actions > .inbox-btn {
+  display: none;
+}
 /* "Why?" above its box, the box full width (Ümit #24163: nothing written inside boxes). */
 .inbox-reason-label {
   display: flex;

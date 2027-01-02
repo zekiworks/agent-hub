@@ -686,7 +686,9 @@ function renderCard(
   const live = (s: string) => s === "open" || s === "accepted";
   /**
    * ✕ / Withdraw ask for an optional reason in the card itself, not with prompt(): on phones prompt() can be missing,
-   * and its Cancel silently dropped the step (Ümit, 16 Nov: "Deny doesn't work").
+   * and its Cancel silently dropped the step (Ümit, 16 Nov: "Deny doesn't work"). While it asks, its own buttons are
+   * the only ones (styles.css, .inbox-reason): the ✕ Deny below it asked again, in a second empty box, with ✓ Approve
+   * beside it (Ümit #51373: approved by accident). Enter decides, too.
    */
   const withReason = (action: "reject" | "withdraw", label: string) => {
     const form = h("div", "inbox-reason");
@@ -698,7 +700,20 @@ function renderCard(
     const why = h("label", "inbox-reason-label", question);
     const go = h("button", "btn btn-primary inbox-btn", label);
     go.type = "button";
-    go.addEventListener("click", () => void step(message, action, note, input.value.trim() || undefined, opts.after));
+    // Held until the Hub answered: Cancel meanwhile would bring ✓ Approve back under a Deny on its way (Codex #51387).
+    const hold = (on: boolean): void => {
+      form.inert = on;
+      go.disabled = cancel.disabled = on;
+    };
+    go.addEventListener("click", () => {
+      hold(true);
+      void step(message, action, note, input.value.trim() || undefined, opts.after).finally(() => hold(false));
+    });
+    input.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.isComposing) return;
+      event.preventDefault();
+      go.click();
+    });
     const cancel = h("button", "btn inbox-btn", "Cancel");
     cancel.type = "button";
     cancel.addEventListener("click", () => form.remove());

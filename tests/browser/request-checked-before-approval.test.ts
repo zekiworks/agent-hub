@@ -83,6 +83,9 @@ for (const phone of [false, true]) {
         await page.locator(".inbox-item", { hasText: "the poster is ready" }).getByText(/Review approved by/).waitFor({ timeout: 10_000 });
         if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/check-inbox.png` });
       }
+      // Her reason still open, there is no Approve until she cancels it (Ümit #51373).
+      expect(await row.getByRole("button", { name: "✓ Approve" }).count()).toBe(0);
+      await row.getByRole("button", { name: "Cancel" }).click();
       await row.getByRole("button", { name: "✓ Approve" }).click();
       await row.getByText("@maya: approved").waitFor({ timeout: 5000 });
       await row.getByRole("button", { name: /Approve/ }).waitFor({ state: "detached", timeout: 5000 });
